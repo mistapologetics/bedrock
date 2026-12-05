@@ -11,7 +11,7 @@ createRoot(document.getElementById('root')!).render(<App />)
 
 // Робота без інтернету: service worker кешує весь застосунок (лише у зібраній версії).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').then((reg) => {
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
     const offer = (sw: ServiceWorker) => {
       const bar = document.createElement('div')
       bar.className = 'update-toast'
