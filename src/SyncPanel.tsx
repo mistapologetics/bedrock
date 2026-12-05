@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Cloud, CloudOff, LogOut, Monitor, RefreshCw, Smartphone, Unlink } from 'lucide-react'
+import { Cloud, CloudOff, Lock, LogOut, Monitor, RefreshCw, Smartphone, Unlink, Users } from 'lucide-react'
 import { createVault, listDevices, listVaults, loginUrl, revokeDevice, type Account, type CloudVault, type Device, type Link } from './sync'
 import { Modal } from './ui'
+import { EncryptSetup, ROLE_TEXT, Sharing, Unlock } from './Share'
+import { saveMaster } from './crypto'
+import type { Role } from './sync'
 
-export type SyncStatus = 'off' | 'idle' | 'syncing' | 'error' | 'offline'
+export type SyncStatus = 'off' | 'idle' | 'syncing' | 'error' | 'offline' | 'locked'
 
 type Props = {
   localName: string
@@ -17,6 +20,10 @@ type Props = {
   onSignOut(): void
   onSyncNow(): void
   onClose(): void
+  /** Для зашифрованого сейфу: чи є ключ на цьому пристрої */
+  hasKey: boolean
+  onUnlocked(): void
+  onRole(r: Role): void
 }
 
 export const STATUS_TEXT: Record<SyncStatus, string> = {
@@ -25,6 +32,7 @@ export const STATUS_TEXT: Record<SyncStatus, string> = {
   syncing: 'Синхронізую…',
   error: 'Помилка синхронізації',
   offline: 'Немає інтернету — синхронізую, щойно з’явиться',
+  locked: 'Потрібен пароль шифрування',
 }
 
 const files = (n: number) => {
@@ -49,6 +57,14 @@ export function SyncPanel(p: Props) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [, tick] = useState(0)
+  const [encrypt, setEncrypt] = useState(false)
+  const [setup, setSetup] = useState(false)
+
+  // зашифрований сейф уже пов'язано, але ключа на цьому пристрої немає — потрібні дані ключа з хмари
+  const needKey = !!p.link?.encrypted && !p.hasKey
+  useEffect(() => {
+    if (needKey && !vaults) listVaults().then(setVaults, (e) => setErr(e.message))
+  }, [needKey, vaults])
 
   useEffect(() => {
     if (!p.signedIn || p.link) return
@@ -70,6 +86,7 @@ export function SyncPanel(p: Props) {
     setBusy(true)
     setErr(null)
     try {
+      if (pick === 'new' && encrypt) return setSetup(true)
       p.onLink(pick === 'new' ? await createVault(p.localName) : vaults!.find((v) => v.id === pick)!)
     } catch (e) {
       setErr((e as Error).message)
@@ -94,7 +111,8 @@ export function SyncPanel(p: Props) {
             <ul className="sync-points">
               <li>Працює й без інтернету: зміни підтягнуться, щойно з’явиться зв’язок.</li>
               <li>Якщо одну нотатку змінили на двох пристроях — збережуться обидві версії.</li>
-              <li>Нотатки бачите тільки ви.</li>
+              <li>Нотатки бачите тільки ви — або ті, кого ви запросите до спільного сейфу.</li>
+              <li>За бажанням — шифрування на пристрої: навіть сервер не бачитиме тексту.</li>
             </ul>
             <a className="btn primary big" href={loginUrl()}>
               Увійти через МІСТ
@@ -120,8 +138,13 @@ export function SyncPanel(p: Props) {
                   <label key={v.id} className={`sync-vault ${pick === v.id ? 'on' : ''}`}>
                     <input type="radio" checked={pick === v.id} onChange={() => setPick(v.id)} />
                     <span>
-                      <b>{v.name}</b>
+                      <b>
+                        {v.encrypted && <Lock size={13} className="badge-ico" />}
+                        {v.role && v.role !== 'owner' && <Users size={13} className="badge-ico" />}
+                        {v.name}
+                      </b>
                       <span className="small muted">
+                        {v.role && v.role !== 'owner' ? `спільний від ${v.ownerName ?? '…'} · ви ${ROLE_TEXT[v.role]} · ` : v.members ? `спільний · учасників: ${v.members} · ` : ''}
                         {files(v.files)} · змінено {new Date(v.updatedAt).toLocaleDateString('uk-UA')}
                       </span>
                     </span>
@@ -129,12 +152,41 @@ export function SyncPanel(p: Props) {
                 ))}
               </div>
             )}
+            {pick === 'new' && !setup && (
+              <label className="check">
+                <input type="checkbox" checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} />
+                <span>
+                  <Lock size={13} /> Зашифрувати на пристрої <span className="muted small">— сервер не бачитиме тексту; без пароля чи коду відновлення нотатки з хмари не повернути</span>
+                </span>
+              </label>
+            )}
+            {setup && (
+              <EncryptSetup
+                onCancel={() => (setSetup(false), setEncrypt(false))}
+                onReady={async ({ keys, master }) => {
+                  setBusy(true)
+                  try {
+                    const cv = await createVault(p.localName, keys)
+                    await saveMaster(cv.id, master)
+                    p.onLink(cv)
+                  } catch (e) {
+                    setErr((e as Error).message)
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              />
+            )}
+            {(() => {
+              const cv = pick !== 'new' ? vaults?.find((v) => v.id === pick) : undefined
+              return cv?.encrypted && cv.keys ? <Unlock keys={cv.keys} name={cv.name} onUnlock={async (master) => (await saveMaster(cv.id, master), p.onLink(cv))} /> : null
+            })()}
             {pick !== 'new' && <p className="small muted">Нотатки з хмари з’являться тут, а ваші — підуть у хмару. Якщо однакові назви з різним текстом — збережуться обидві версії.</p>}
             <div className="row">
               <button className="btn ghost" onClick={p.onSignOut}>
                 Вийти
               </button>
-              <button className="btn primary" disabled={busy || vaults === null} onClick={connect}>
+              <button className="btn primary" hidden={setup || !!vaults?.find((v) => v.id === pick)?.encrypted} disabled={busy || vaults === null} onClick={connect}>
                 Підключити
               </button>
             </div>
@@ -170,6 +222,17 @@ export function SyncPanel(p: Props) {
               </div>
             )}
             {p.error && p.status === 'error' && <p className="sync-error">{p.error}</p>}
+            {needKey &&
+              (() => {
+                const cv = vaults?.find((v) => v.id === p.link!.vaultId)
+                return cv?.keys ? <Unlock keys={cv.keys} name={cv.name} onUnlock={async (master) => (await saveMaster(cv.id, master), p.onUnlocked())} /> : <p className="muted small">Завантажую дані шифрування…</p>
+              })()}
+            {p.link.encrypted && !needKey && (
+              <p className="small muted enc-note">
+                <Lock size={13} /> Сейф зашифровано на пристрої: сервер бачить лише назви файлів.
+              </p>
+            )}
+            <Sharing vaultId={p.link.vaultId} encrypted={p.link.encrypted} onRole={p.onRole} onLeft={p.onUnlink} />
             <Devices onSignOut={p.onSignOut} />
             <div className="sync-actions">
               <button className="btn primary" disabled={p.status === 'syncing'} onClick={p.onSyncNow}>

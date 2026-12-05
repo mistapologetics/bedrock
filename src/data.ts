@@ -12,8 +12,9 @@ export const ATTACH_DIR = 'Вкладення'
 
 // ---------- Налаштування ----------
 
-export type Settings = { colors: Record<string, Mineral>; pinned: string[] }
-export const emptySettings = (): Settings => ({ colors: {}, pinned: [] })
+/** modules — увімкнені модулі (напр. 'bible'), bible — вибраний переклад. */
+export type Settings = { colors: Record<string, Mineral>; pinned: string[]; modules: string[]; bible?: string }
+export const emptySettings = (): Settings => ({ colors: {}, pinned: [], modules: [] })
 
 export function parseSettings(text: string | null): Settings {
   try {
@@ -21,6 +22,8 @@ export function parseSettings(text: string | null): Settings {
     return {
       colors: o.colors && typeof o.colors === 'object' ? o.colors : {},
       pinned: Array.isArray(o.pinned) ? o.pinned.filter((x): x is string => typeof x === 'string') : [],
+      modules: Array.isArray(o.modules) ? o.modules.filter((x): x is string => typeof x === 'string') : [],
+      ...(typeof o.bible === 'string' ? { bible: o.bible } : {}),
     }
   } catch {
     return emptySettings()
@@ -39,7 +42,12 @@ export async function writeSettings(v: Vault, s: Settings) {
 export function mergeSettings(mine: string, theirs: string) {
   const a = parseSettings(mine)
   const b = parseSettings(theirs)
-  return stringifySettings({ colors: { ...b.colors, ...a.colors }, pinned: [...new Set([...a.pinned, ...b.pinned])] })
+  return stringifySettings({
+    colors: { ...b.colors, ...a.colors },
+    pinned: [...new Set([...a.pinned, ...b.pinned])],
+    modules: [...new Set([...a.modules, ...b.modules])],
+    ...((a.bible ?? b.bible) ? { bible: a.bible ?? b.bible } : {}),
+  })
 }
 
 // ---------- Кошик ----------

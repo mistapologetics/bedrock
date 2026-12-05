@@ -29,6 +29,10 @@ export function tags(md: string) {
   const out = new Set<string>()
   const clean = md.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
   for (const m of clean.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) if (!/^\d+$/.test(m[1])) out.add(m[1].toLowerCase())
+  // теги з властивостей: tags: [a, b] або теги: …
+  if (md.startsWith('---'))
+    for (const p of splitFrontmatter(md).props)
+      if (/^(tags|теги)$/i.test(p.key)) for (const t of p.value.split(',')) if (t.trim()) out.add(t.trim().replace(/^#/, '').toLowerCase())
   return [...out]
 }
 
@@ -71,4 +75,73 @@ export function snippet(md: string, q: string, len = 90) {
   if (i < 0) return ''
   const start = Math.max(0, i - 30)
   return (start > 0 ? '…' : '') + md.slice(start, start + len).replace(/\s+/g, ' ') + (start + len < md.length ? '…' : '')
+}
+
+// ---------- Властивості (frontmatter, як в Obsidian) ----------
+// ---
+// автор: Іван Франко
+// теги: [книга, класика]
+// ---
+
+export type Prop = { key: string; value: string; list?: boolean }
+const FM = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/
+
+const unquote = (v: string) => {
+  const t = v.trim()
+  if ((t.startsWith('"') && t.endsWith('"') && t.length > 1) || (t.startsWith("'") && t.endsWith("'") && t.length > 1)) return t.slice(1, -1).replace(/\\"/g, '"')
+  return t
+}
+
+/** Розділити нотатку на властивості й текст. raw — блок властивостей як є (щоб не переформатовувати без потреби). */
+export function splitFrontmatter(md: string): { props: Prop[]; body: string; raw: string } {
+  const m = FM.exec(md)
+  if (!m) return { props: [], body: md, raw: '' }
+  const props: Prop[] = []
+  for (const line of m[1].split(/\r?\n/)) {
+    const item = /^\s+-\s*(.*)$/.exec(line)
+    if (item && props.length) {
+      const last = props[props.length - 1]
+      last.list = true
+      last.value = last.value ? `${last.value}, ${unquote(item[1])}` : unquote(item[1])
+      continue
+    }
+    const kv = /^([^:#\s][^:]*):\s*(.*)$/.exec(line)
+    if (!kv) continue
+    let value = kv[2].trim()
+    let list = false
+    if (/^\[.*\]$/.test(value)) {
+      list = true
+      value = value.slice(1, -1).split(',').map(unquote).filter(Boolean).join(', ')
+    } else value = unquote(value)
+    props.push({ key: kv[1].trim(), value, list })
+  }
+  return { props, body: md.slice(m[0].length), raw: m[0] }
+}
+
+const quote = (v: string) => (/^[\s\-?:,[\]{}#&*!|>'"%@`]|: |\s#|^\d{4}-\d\d-\d\d\D|^(true|false|null|yes|no)$/i.test(v) || v !== v.trim() ? `"${v.replace(/"/g, '\\"')}"` : v)
+
+export function stringifyFrontmatter(props: Prop[]) {
+  const rows = props.filter((p) => p.key.trim())
+  if (!rows.length) return ''
+  const lines = rows.map((p) => {
+    const key = p.key.trim().replace(/:/g, '')
+    if (!p.list) return `${key}: ${p.value ? quote(p.value) : ''}`.trimEnd()
+    const items = p.value.split(',').map((x) => x.trim()).filter(Boolean)
+    return items.length ? `${key}:\n${items.map((x) => `  - ${quote(x)}`).join('\n')}` : `${key}: []`
+  })
+  return `---\n${lines.join('\n')}\n---\n`
+}
+
+/** Змінити одну властивість у тексті нотатки (для таблиці папки). Порожнє значення — прибрати. */
+export function setProp(md: string, key: string, value: string) {
+  const { props, body } = splitFrontmatter(md)
+  const i = props.findIndex((p) => p.key === key)
+  if (i >= 0) {
+    if (value.trim()) props[i] = { ...props[i], value }
+    else props.splice(i, 1)
+  } else if (value.trim()) props.push({ key, value })
+  const fm = stringifyFrontmatter(props)
+  if (!fm && !md.startsWith('---')) return md
+  const rest = body.replace(/^\r?\n/, '')
+  return fm ? `${fm}\n${rest}` : rest
 }

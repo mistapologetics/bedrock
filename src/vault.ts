@@ -137,10 +137,18 @@ export class FsVault implements Vault {
 
 type Rec = { kind: 'file' | 'dir'; data?: string; blob?: Blob }
 
+export const DEFAULT_IDB = 'Бедрок (у браузері)'
+
+/** Сейф у сховищі браузера. Перший — «Бедрок (у браузері)», інші (напр. для спільного сейфу) мають свій id. */
 export class IdbVault implements Vault {
   kind = 'idb' as const
-  name = 'Бедрок (у браузері)'
-  private store = createStore('bedrock-vault', 'files')
+  private store
+  constructor(
+    public name = DEFAULT_IDB,
+    public id = '',
+  ) {
+    this.store = createStore(id ? `bedrock-vault-${id}` : 'bedrock-vault', 'files')
+  }
 
   async tree() {
     const all = (await entries<string, Rec>(this.store)) as [string, Rec][]
@@ -213,10 +221,27 @@ export class IdbVault implements Vault {
 // ---------- Запам'ятати останній сейф ----------
 
 const meta = createStore('bedrock-meta', 'meta')
-export const rememberVault = (v: Vault) => set('last', v.kind === 'fs' ? { kind: 'fs', handle: (v as FsVault).root } : { kind: 'idb' }, meta)
+export type LastVault = { kind: 'fs'; handle: DirHandle } | { kind: 'idb'; id?: string; name?: string }
+export const rememberVault = (v: Vault) =>
+  set('last', v.kind === 'fs' ? { kind: 'fs', handle: (v as FsVault).root } : { kind: 'idb', id: (v as IdbVault).id, name: v.name }, meta)
 export const forgetVault = () => del('last', meta)
-export async function lastVault(): Promise<{ kind: 'fs'; handle: DirHandle } | { kind: 'idb' } | undefined> {
+export async function lastVault(): Promise<LastVault | undefined> {
   return get('last', meta)
+}
+export const openIdb = (l: { id?: string; name?: string }) => new IdbVault(l.name || DEFAULT_IDB, l.id || '')
+
+// Додаткові сейфи в браузері (на телефоні папку не відкрити — а сейфів може бути кілька, напр. спільний)
+export type IdbInfo = { id: string; name: string }
+export const listIdbVaults = async () => (await get<IdbInfo[]>('idb-vaults', meta)) ?? []
+export async function newIdbVault(name: string) {
+  const list = await listIdbVaults()
+  const taken = new Set([DEFAULT_IDB, ...list.map((x) => x.name)])
+  const base = name.trim() || 'Новий сейф'
+  let unique = base
+  for (let i = 2; taken.has(unique); i++) unique = `${base} ${i}`
+  const info = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: unique }
+  await set('idb-vaults', [...list, info], meta)
+  return new IdbVault(info.name, info.id)
 }
 
 export const canOpenFolders = () => 'showDirectoryPicker' in window

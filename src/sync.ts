@@ -10,14 +10,17 @@
 import { clear, createStore, del, get, set } from 'idb-keyval'
 import { baseName, dirName, freeName, type Entry, type Vault } from './vault'
 import { mergeSettings, SETTINGS } from './data'
+import type { Codec, VaultKeys } from './crypto'
 
 export const MIST_URL = ((import.meta.env.VITE_MIST_URL as string | undefined) || 'https://mistapologetics.com').replace(/\/+$/, '')
 const TOKEN_KEY = 'bedrock.token'
 export const SIGNED_OUT = 'bedrock-signed-out'
 
 export type Account = { name: string; username: string | null; avatar: string | null; usage?: { bytes: number; limit: number } }
-export type CloudVault = { id: number; name: string; files: number; updatedAt: string }
-export type Link = { vaultId: number; vaultName: string; lastRev: number; synced: Record<string, string>; lastSync?: number; bin?: Record<string, { size: number; hash: string }> }
+export type Role = 'owner' | 'edit' | 'read'
+export type CloudVault = { id: number; name: string; files: number; updatedAt: string; role?: Role; members?: number; ownerName?: string; encrypted?: boolean; keys?: VaultKeys }
+export type Member = { user: number; name: string; avatar: string | null; role: Role; me: boolean }
+export type Link = { vaultId: number; vaultName: string; lastRev: number; synced: Record<string, string>; lastSync?: number; bin?: Record<string, { size: number; hash: string }>; role?: Role; encrypted?: boolean }
 export type Device = { id: number; device: string; lastUsed: string | null; createdAt: string; current: boolean }
 type ServerFile = { path: string; content: string | null; hash: string | null; rev: number; deleted: boolean }
 type PushResult = { path: string; ok: true; hash: string | null; rev: number } | { path: string; conflict: true; server: ServerFile | null }
@@ -26,6 +29,7 @@ export class SyncError extends Error {
   constructor(
     public kind: 'auth' | 'offline' | 'server',
     message: string,
+    public status = 0,
   ) {
     super(message)
   }
@@ -64,13 +68,35 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
     window.dispatchEvent(new Event(SIGNED_OUT)) // ключ відкликали (напр., «Від’єднати» з іншого пристрою)
     throw new SyncError('auth', data.error || 'Потрібно увійти знову.')
   }
-  if (!res.ok || !data.ok) throw new SyncError('server', data.error || `Помилка сервера (${res.status}).`)
+  if (!res.ok || !data.ok) throw new SyncError('server', data.error || `Помилка сервера (${res.status}).`, res.status)
   return data as T
 }
 
 export const fetchAccount = () => api<{ user: Account; usage?: Account['usage'] }>('/api/bedrock/me').then((r) => ({ ...r.user, usage: r.usage }))
 export const listVaults = () => api<{ vaults: CloudVault[] }>('/api/bedrock/vaults').then((r) => r.vaults)
-export const createVault = (name: string) => api<{ vault: CloudVault }>('/api/bedrock/vaults', { method: 'POST', body: { name } }).then((r) => r.vault)
+export const createVault = (name: string, keys?: VaultKeys) =>
+  api<{ vault: CloudVault }>('/api/bedrock/vaults', { method: 'POST', body: keys ? { name, encrypted: true, keys } : { name } }).then((r) => r.vault)
+
+// ---------- Спільні сейфи ----------
+export const listMembers = (id: number) => api<{ role: Role; members: Member[]; invites: number }>(`/api/bedrock/vaults/${id}/members`)
+export const setMemberRole = (id: number, user: number, role: Role) => api(`/api/bedrock/vaults/${id}/members`, { method: 'PATCH', body: { user, role } })
+export const removeMember = (id: number, user: number) => api(`/api/bedrock/vaults/${id}/members?user=${user}`, { method: 'DELETE' })
+export const createInvite = (id: number, role: 'edit' | 'read') => api<{ url: string; expiresAt: string }>(`/api/bedrock/vaults/${id}/invite`, { method: 'POST', body: { role } })
+export const revokeInvites = (id: number) => api(`/api/bedrock/vaults/${id}/invite`, { method: 'DELETE' })
+export const previewInvite = (code: string) => api<{ vault: { id: number; name: string }; owner: string; role: Role; mine: boolean }>(`/api/bedrock/invites?code=${encodeURIComponent(code)}`)
+export const acceptInvite = (code: string) => api<{ vault: { id: number; name: string } }>('/api/bedrock/invites', { method: 'POST', body: { code } }).then((r) => r.vault)
+
+const INVITE_KEY = 'bedrock.invite'
+/** Посилання-запрошення: …/#invite=КОД — запам'ятовуємо (поки людина входить) і прибираємо з адреси. */
+export function captureInvite() {
+  const m = /^#invite=([A-Za-z0-9_-]{16,40})$/.exec(location.hash)
+  if (m) {
+    sessionStorage.setItem(INVITE_KEY, m[1])
+    history.replaceState(null, '', location.pathname + location.search)
+  }
+  return sessionStorage.getItem(INVITE_KEY)
+}
+export const dropInvite = () => sessionStorage.removeItem(INVITE_KEY)
 export const listDevices = () => api<{ devices: Device[] }>('/api/bedrock/devices').then((r) => r.devices)
 export const revokeDevice = (id: number) => api(`/api/bedrock/devices?id=${id}`, { method: 'DELETE' })
 export async function signOut() {
@@ -132,6 +158,8 @@ export type SyncHooks = {
   beforeOverwrite?(path: string, old: string): Promise<void>
   /** Файл видалили на іншому пристрої — у себе кладемо в кошик, а не стираємо. */
   remove?(path: string): Promise<void>
+  /** Зашифрований сейф: як перетворювати текст на шифр і назад. */
+  codec?: Codec
 }
 
 // Невеликий запас назад у часі: зміна, записана іншим запитом на мить раніше, не проскочить повз нас.
@@ -142,6 +170,9 @@ type Local = { hash: string; content?: string; blob?: Blob }
 export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Promise<SyncReport> {
   const report: SyncReport = { pulled: [], pushed: 0, conflicts: [] }
   const bin = (link.bin ??= {})
+  // «дріт» — те, що лежить на сервері: для зашифрованого сейфу це шифр, інакше — сам текст
+  const E = hooks.codec ? hooks.codec.enc : async (x: string) => x
+  const D = hooks.codec ? hooks.codec.dec : async (x: string) => x
 
   // Що зараз лежить у сейфі
   const local = new Map<string, Local>()
@@ -161,30 +192,33 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
       const known = bin[path]
       if (known && known.size === blob.size) local.set(path, { hash: known.hash, blob })
       else {
-        const content = await toBase64(blob)
+        const content = await E(await toBase64(blob))
         const hash = await sha256(content)
         bin[path] = { size: blob.size, hash }
         local.set(path, { hash, content, blob })
       }
       continue
     }
-    const content = await v.read(path).catch(() => null)
-    if (content !== null) local.set(path, { content, hash: await sha256(content) })
+    const plain = await v.read(path).catch(() => null)
+    if (plain === null) continue
+    const content = await E(plain)
+    local.set(path, { content, hash: await sha256(content) })
   }
-  const contentOf = async (f: Local) => (f.content ??= f.blob ? await toBase64(f.blob) : '')
+  const contentOf = async (f: Local) => (f.content ??= f.blob ? await E(await toBase64(f.blob)) : '')
   const dirGone: string[] = [] // папки, видалені на іншому пристрої: прибираємо в кінці, якщо в них нічого не лишилось
 
   const writeLocal = async (path: string, content: string) => {
     const mine = local.get(path)
-    if (mine && !BINARY.test(path) && path !== SETTINGS) await hooks.beforeOverwrite?.(path, await contentOf(mine)).catch(() => {})
+    if (mine && !BINARY.test(path) && path !== SETTINGS) await hooks.beforeOverwrite?.(path, await D(await contentOf(mine))).catch(() => {})
     const hash = await sha256(content)
+    const plain = await D(content)
     if (BINARY.test(path)) {
-      const blob = fromBase64(content)
+      const blob = fromBase64(plain)
       await v.writeBlob(path, blob)
       bin[path] = { size: blob.size, hash }
     } else {
       if (path === SETTINGS) await v.mkdir(dirName(SETTINGS)).catch(() => {})
-      await v.write(path, content)
+      await v.write(path, plain)
     }
     local.set(path, { content, hash })
   }
@@ -199,7 +233,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
   // Змінено і тут, і там: налаштування зливаємо, а для решти лишаємо обидві версії
   const bothChanged = async (path: string, server: ServerFile) => {
     if (path === SETTINGS) {
-      await writeLocal(path, mergeSettings(await contentOf(local.get(path)!), server.content ?? ''))
+      await writeLocal(path, await E(mergeSettings(await D(await contentOf(local.get(path)!)), await D(server.content ?? ''))))
       link.synced[path] = server.hash!
       report.pulled.push(path)
       return
@@ -274,8 +308,9 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
     report.pulled.push(dir)
   }
 
-  // 2. Віддати свої зміни (другий прохід — для конфліктних копій, що з'явилися в першому)
-  for (let pass = 0; pass < 2; pass++) {
+  // 2. Віддати свої зміни (другий прохід — для конфліктних копій, що з'явилися в першому).
+  //    У спільному сейфі «лише читання» нічого не віддаємо.
+  for (let pass = 0; pass < (link.role === 'read' ? 0 : 2); pass++) {
     const changes: { path: string; content: string | null; base: string | null }[] = []
     for (const [path, f] of local) if (f.hash !== link.synced[path]) changes.push({ path, content: await contentOf(f), base: link.synced[path] ?? null })
     for (const path of Object.keys(link.synced)) if (!local.has(path)) changes.push({ path, content: null, base: link.synced[path] })

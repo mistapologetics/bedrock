@@ -7,6 +7,7 @@ import { toggleEmphasisCommand, toggleStrongCommand, turnIntoTextCommand, wrapIn
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 import { linkTarget, unescapeWiki } from './md'
+import { findRefs, type Ref } from './bible'
 
 type Props = {
   initial: string
@@ -18,6 +19,11 @@ type Props = {
   /** Шлях із нотатки → адреса, яку покаже браузер. */
   resolveUrl?(url: string): Promise<string> | string
   onReady?(api: EditorApi | null): void
+  /** Модуль «Біблійні посилання» увімкнено */
+  bible?: boolean
+  onCaretBible?(ref: Ref | null): void
+  /** Спільний сейф «лише читання» */
+  readOnly?: boolean
 }
 
 /** Команди для панелі форматування (на телефоні — над клавіатурою). */
@@ -34,20 +40,30 @@ export type EditorApi = {
   /** Дописати в кінець поточного абзацу (для нагадування). */
   append(text: string): void
   image(path: string): void
+  /** Вставити блок markdown після поточного абзацу (напр. цитату вірша). */
+  block(md: string): void
   focus(): void
 }
 
 const WIKI = /\[\[([^\]\n]+?)\]\]/g
 
 // Підсвічуємо [[посилання]] через CSS Highlight API — без втручання в DOM редактора.
-function highlightLinks(root: HTMLElement) {
+function highlightLinks(root: HTMLElement, bible: boolean) {
   const hl = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights
   const H = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight
   if (!hl || !H) return
   const ranges: Range[] = []
+  const refs: Range[] = []
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const text = n.textContent ?? ''
+    if (bible)
+      for (const f of findRefs(text)) {
+        const r = new Range()
+        r.setStart(n, f.index)
+        r.setEnd(n, f.index + f.length)
+        refs.push(r)
+      }
     if (!text.includes('[[')) continue
     for (const m of text.matchAll(WIKI)) {
       const r = new Range()
@@ -57,6 +73,16 @@ function highlightLinks(root: HTMLElement) {
     }
   }
   hl.set('wikilink', new H(...ranges))
+  hl.set('bibleref', new H(...refs))
+}
+
+// Біблійне посилання, у якому стоїть курсор
+function refAtCaret(root: HTMLElement): Ref | null {
+  const sel = getSelection()
+  const node = sel?.anchorNode
+  if (!sel?.isCollapsed || !node || node.nodeType !== Node.TEXT_NODE || !root.contains(node)) return null
+  for (const f of findRefs(node.textContent ?? '')) if (sel.anchorOffset >= f.index && sel.anchorOffset <= f.index + f.length) return f.ref
+  return null
 }
 
 // Яке посилання під курсором миші?
@@ -84,17 +110,28 @@ function linkAtCaret(root: HTMLElement) {
   return null
 }
 
-export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady }: Props) {
+export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, onCaretBible, readOnly = false }: Props) {
   const ref = useRef<HTMLDivElement>(null)
-  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady })
-  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady }
+  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly })
+  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly }
+  // модуль увімкнули чи роль змінилась — без перестворення редактора (щоб не загубити незбережене)
+  const live = useRef<{ crepe: Crepe; ready: Promise<unknown> } | null>(null)
+  useEffect(() => {
+    const l = live.current
+    if (!l) return
+    void l.ready.then(() => l.crepe.setReadonly(readOnly))
+  }, [readOnly])
+  useEffect(() => {
+    if (ref.current) highlightLinks(ref.current, bible)
+    if (!bible) cb.current.onCaretBible?.(null)
+  }, [bible])
 
   useEffect(() => {
     const root = ref.current!
     let timer = 0
     const rehighlight = () => {
       clearTimeout(timer)
-      timer = window.setTimeout(() => highlightLinks(root), 120)
+      timer = window.setTimeout(() => highlightLinks(root, cb.current.bible), 120)
     }
     const upload = async (file: File) => (cb.current.onUpload ? cb.current.onUpload(file) : URL.createObjectURL(file))
     const crepe = new Crepe({
@@ -186,10 +223,17 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
         v.dispatch(tr)
       },
       image: (path) => run(insert(`![](${path.replace(/[ ()]/g, encodeURIComponent)})`)),
+      block: (md) => {
+        const v = view()
+        const end = v.state.selection.$from.end()
+        v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, end)))
+        run(insert(md))
+      },
       focus: () => view().focus(),
     }
     let alive = true
-    const ready = crepe.create().then(() => (rehighlight(), alive && cb.current.onReady?.(api)))
+    const ready = crepe.create().then(() => (cb.current.readOnly && crepe.setReadonly(true), rehighlight(), alive && cb.current.onReady?.(api)))
+    live.current = { crepe, ready }
 
     const click = (e: MouseEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return
@@ -201,9 +245,12 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     }
     const hover = (e: MouseEvent) => root.classList.toggle('link-hover', (e.ctrlKey || e.metaKey) && !!linkAt(e.clientX, e.clientY))
     let caret: string | null = null
+    let caretRef: string | null = null
     const onSel = () => {
       const name = linkAtCaret(root)
       if (name !== caret) cb.current.onCaretLink?.((caret = name))
+      const ref = cb.current.bible ? refAtCaret(root) : null
+      if (ref?.label !== caretRef) (caretRef = ref?.label ?? null), cb.current.onCaretBible?.(ref)
     }
     root.addEventListener('mousedown', click, true)
     root.addEventListener('mousemove', hover)
@@ -212,10 +259,12 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
       clearTimeout(timer)
       document.removeEventListener('selectionchange', onSel)
       cb.current.onCaretLink?.(null)
+      cb.current.onCaretBible?.(null)
       alive = false
       cb.current.onReady?.(null)
       root.removeEventListener('mousedown', click, true)
       root.removeEventListener('mousemove', hover)
+      live.current = null
       ready.then(() => crepe.destroy())
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

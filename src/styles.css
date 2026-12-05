@@ -2376,3 +2376,579 @@ code {
     color: #000 !important;
   }
 }
+
+/* ---------- Граф зв'язків ---------- */
+.graph {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--bg);
+  animation: fade 0.15s;
+}
+.graph canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.graph-head {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  left: 16px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+.graph-head > * {
+  pointer-events: auto;
+}
+.graph-head div {
+  flex: 1;
+  pointer-events: none;
+}
+.graph-head h3 {
+  margin: 0;
+  font: 650 20px/1.2 var(--read);
+}
+.graph-head span {
+  font-size: 12.5px;
+  color: var(--faint);
+  font-weight: 650;
+}
+.graph-head .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--glass);
+}
+.graph-head .icon {
+  background: var(--glass);
+  border: 1px solid var(--line);
+}
+.graph-pick,
+.graph-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(24px + var(--safe-b));
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.graph-pick {
+  padding: 12px 20px;
+  border-radius: 99px;
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 750;
+  box-shadow: var(--shadow-pop);
+}
+.graph-hint {
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 650;
+  pointer-events: none;
+}
+
+/* ---------- Властивості нотатки ---------- */
+.props {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 18px;
+  padding: 6px 0;
+  border-block: 1px solid var(--line);
+}
+.prop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 10px;
+}
+.prop:hover {
+  background: var(--surface);
+}
+.prop input {
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.prop input:focus {
+  outline: none;
+  background: var(--surface-2);
+}
+.prop-key {
+  flex: 0 0 34%;
+  max-width: 180px;
+  color: var(--muted) !important;
+  font-weight: 650 !important;
+}
+.prop-value {
+  flex: 1;
+}
+.prop-del {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--faint);
+  opacity: 0;
+}
+.prop:hover .prop-del,
+.prop:focus-within .prop-del {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .prop-del {
+    opacity: 0.7;
+  }
+}
+.props-add {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 650;
+}
+.props-add:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+.props-add.solo {
+  margin: -6px 0 10px -8px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.doc:hover .props-add.solo,
+.props-add.solo:focus {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .props-add.solo {
+    opacity: 0.8;
+  }
+}
+
+/* ---------- Папка таблицею ---------- */
+.table-sheet.sheet.wide {
+  width: min(1100px, 96vw);
+}
+.table-wrap {
+  overflow: auto;
+  max-height: 64vh;
+  margin: 0 -4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.ptable {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 14px;
+}
+.ptable th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+  text-align: left;
+  white-space: nowrap;
+}
+.ptable th button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px;
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.ptable td {
+  padding: 0 12px;
+  height: 40px;
+  border-top: 1px solid var(--line);
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+.ptable td input {
+  width: 100%;
+  min-width: 120px;
+  padding: 6px 8px;
+  border: 1px solid var(--m-line, var(--line-2));
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.ptable .pname {
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+  cursor: default;
+}
+.ptable .pname button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.ptable .pname i {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--m);
+}
+.ptable .add-col input {
+  width: 110px;
+  margin: 4px 8px;
+  padding: 5px 8px;
+  border: 1px dashed var(--line-2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+/* ---------- Модуль «Біблійні посилання» ---------- */
+::highlight(bibleref) {
+  color: var(--min-amethyst);
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--min-amethyst) 55%, transparent);
+  text-underline-offset: 3px;
+}
+.bible-card {
+  position: fixed;
+  z-index: 23;
+  left: 50%;
+  bottom: calc(var(--dock-h) + 30px + var(--safe-b));
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px));
+  max-height: 46vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
+  animation: rise 0.15s;
+}
+.app.typing ~ .bible-card,
+.app.typing .bible-card {
+  bottom: calc(var(--kb, 0px) + 58px);
+}
+.bible-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 6px 14px;
+  color: var(--min-amethyst);
+}
+.bible-card header b {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.seg.mini {
+  margin: 0;
+}
+.seg.mini button {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+.bible-text {
+  overflow: auto;
+  padding: 0 16px 6px;
+  font: 15px/1.6 var(--read);
+}
+.bible-text p {
+  margin: 0 0 6px;
+}
+.bible-text sup {
+  color: var(--faint);
+  font: 700 10px var(--ui);
+}
+.bible-card footer {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px 8px;
+  border-top: 1px solid var(--line);
+}
+.bible-card footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.bible-card footer button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.modules {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.module {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+}
+.module.on {
+  border-color: color-mix(in srgb, var(--min-amethyst) 40%, transparent);
+}
+.module-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.module-head span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.module-head small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.switch {
+  flex: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 99px;
+  background: var(--line-2);
+  transition: background 0.15s;
+}
+.switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: transform 0.15s;
+}
+.switch.on {
+  background: var(--min-amethyst);
+}
+.switch.on i {
+  transform: translateX(18px);
+}
+
+/* ---------- Шифрування й спільні сейфи ---------- */
+.enc-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--surface-2);
+}
+.enc-box h4,
+.sharing h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 14px;
+}
+.enc-box p {
+  margin: 0;
+  color: var(--muted);
+}
+.enc-box input[type='password'] {
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.recovery,
+.invite-url {
+  display: block;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px dashed var(--line-2);
+  font: 600 15px/1.5 ui-monospace, 'Cascadia Mono', monospace;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+  user-select: all;
+}
+.invite-url {
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0;
+  font-size: 14px;
+  cursor: pointer;
+}
+.check input {
+  margin-top: 3px;
+}
+.check svg {
+  vertical-align: -2px;
+}
+.badge-ico {
+  margin-right: 5px;
+  vertical-align: -1px;
+  color: var(--muted);
+}
+.enc-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+}
+.sharing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 18px;
+}
+.sharing h4 {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 4px;
+}
+.member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+}
+.member .grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.member b {
+  font-size: 14px;
+}
+.member small {
+  font-size: 12px;
+  color: var(--faint);
+}
+.member select,
+.invite select {
+  align-self: flex-start;
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+}
+.avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--m-soft);
+  color: var(--m);
+  font-weight: 800;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.invite {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.invite .row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.invite p {
+  margin: 0;
+}
+.link-btn {
+  align-self: flex-start;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.invite-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.invite-sheet p {
+  margin: 0;
+}
+.readonly-note {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--m-soft);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+.props-box {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.welcome-card .link-btn {
+  align-self: center;
+}
