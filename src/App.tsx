@@ -1,5 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Cloud,
+  CloudOff,
   Command as CommandIcon,
   FilePlus,
   FolderPlus,
@@ -31,10 +33,12 @@ import { FileTree } from './Sidebar'
 import { NoteEditor } from './NoteEditor'
 import { Home } from './Home'
 import { Palette, type Command } from './Palette'
+import { captureToken, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
+import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
 
 const DrawingView = lazy(() => import('./DrawingView'))
 
-type Dialog = { type: 'name'; title: string; value: string; onSubmit(v: string): void } | { type: 'note'; dir: string; template?: Template } | { type: 'palette' }
+type Dialog = { type: 'name'; title: string; value: string; onSubmit(v: string): void } | { type: 'note'; dir: string; template?: Template } | { type: 'palette' } | { type: 'sync' }
 
 const flatFiles = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? flatFiles(e.children ?? []) : [e.path]))
 const useStored = (key: string, init: boolean) => {
@@ -66,6 +70,24 @@ export default function App() {
   const pending = useRef<{ path: string; data: string } | null>(null)
   const timer = useRef(0)
 
+  // синхронізація
+  const justConnected = useRef(captureToken())
+  const [token, setToken] = useState(() => getToken())
+  const [account, setAccount] = useState<Account | null>(null)
+  const [link, setLink] = useState<Link | null>(null)
+  const [sync, setSync] = useState<SyncStatus>('idle')
+  const [syncErr, setSyncErr] = useState<string | null>(null)
+  const syncing = useRef(false)
+  const syncAgain = useRef(false)
+  const syncTimer = useRef(0)
+  const runSync = useRef<() => Promise<void>>(async () => {})
+  const live = useRef({ vault, link, current })
+  live.current = { vault, link, current }
+  const syncSoon = (ms = 3000) => {
+    clearTimeout(syncTimer.current)
+    syncTimer.current = window.setTimeout(() => void runSync.current(), ms)
+  }
+
   const files = useMemo(() => flatFiles(tree), [tree])
 
   useEffect(() => {
@@ -90,6 +112,7 @@ export default function App() {
     try {
       await vault.write(p.path, p.data)
       setStatus(pending.current ? 'saving' : 'saved')
+      syncSoon()
     } catch (e) {
       console.error(e)
       setStatus('error')
@@ -154,6 +177,99 @@ export default function App() {
     setLast(await lastVault())
   }
 
+  // ---------- Синхронізація ----------
+
+  runSync.current = async () => {
+    const { vault: v, link: l } = live.current
+    if (!v || !l || !getToken()) return
+    if (syncing.current) return void (syncAgain.current = true)
+    if (!navigator.onLine) return setSync('offline')
+    syncing.current = true
+    setSync('syncing')
+    try {
+      await flush()
+      const work: Link = structuredClone(l)
+      const report = await syncVault(v, work)
+      // поки синхронізували, сейф могли закрити або від'єднати
+      if (live.current.vault !== v || live.current.link?.vaultId !== l.vaultId) return
+      await saveLink(v.name, work)
+      setLink(work)
+      setSync('idle')
+      setSyncErr(null)
+      if (report.pulled.length || report.conflicts.length) {
+        await load(v)
+        const cur = live.current.current
+        if (cur && report.pulled.includes(cur) && !pending.current) {
+          const text = await v.read(cur).catch(() => null)
+          if (text === null) setCurrent(null)
+          else (setContent(text), setVersion((x) => x + 1))
+        }
+      }
+    } catch (e) {
+      const err = e instanceof SyncError ? e : new SyncError('server', (e as Error).message)
+      if (err.kind === 'offline') setSync('offline')
+      else if (err.kind === 'auth') (setToken(null), setAccount(null))
+      else (setSync('error'), setSyncErr(err.message))
+    } finally {
+      syncing.current = false
+      if (syncAgain.current) (syncAgain.current = false), syncSoon(500)
+    }
+  }
+
+  useEffect(() => {
+    if (!token) return
+    fetchAccount()
+      .then(setAccount)
+      .catch((e) => e instanceof SyncError && e.kind === 'auth' && setToken(null))
+  }, [token])
+
+  useEffect(() => {
+    setLink(null)
+    if (vault) getLink(vault.name).then((l) => live.current.vault === vault && setLink(l ?? null))
+    if (vault && justConnected.current) (justConnected.current = false), setDialog({ type: 'sync' })
+  }, [vault])
+
+  const linkedId = link?.vaultId
+  useEffect(() => {
+    if (!vault || !linkedId || !token) return
+    void runSync.current()
+    const t = setInterval(() => document.visibilityState === 'visible' && void runSync.current(), 30_000)
+    const wake = () => document.visibilityState === 'visible' && syncSoon(300)
+    window.addEventListener('online', wake)
+    window.addEventListener('focus', wake)
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('online', wake)
+      window.removeEventListener('focus', wake)
+      document.removeEventListener('visibilitychange', wake)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault, linkedId, token])
+
+  async function linkCloud(cv: CloudVault) {
+    if (!vault) return
+    const l: Link = { vaultId: cv.id, vaultName: cv.name, lastRev: 0, synced: {} }
+    await saveLink(vault.name, l)
+    setLink(l)
+  }
+
+  async function unlinkCloud() {
+    if (!vault) return
+    await dropLink(vault.name)
+    setLink(null)
+  }
+
+  async function signOutCloud() {
+    await signOut()
+    await clearLinks()
+    setToken(null)
+    setAccount(null)
+    setLink(null)
+  }
+
+  const syncState: SyncStatus = !token || !link ? 'off' : sync
+
   // ---------- Файли ----------
 
   async function openFile(path: string, v = vault) {
@@ -184,6 +300,7 @@ export default function App() {
     await vault.write(path, fill(t, name))
     await load(vault)
     await openFile(path)
+    syncSoon()
   }
 
   function createDrawing() {
@@ -198,6 +315,7 @@ export default function App() {
         await vault.write(path, JSON.stringify({ type: 'excalidraw', version: 2, source: 'bedrock', elements: [], appState: {}, files: {} }))
         await load(vault)
         await openFile(path)
+        syncSoon()
       },
     })
   }
@@ -252,6 +370,7 @@ export default function App() {
     }
     await load(vault)
     if (current && (current === from || current.startsWith(from + '/'))) await openFile(to + current.slice(from.length))
+    syncSoon()
   }
 
   function rename(path: string) {
@@ -268,6 +387,7 @@ export default function App() {
     await vault.remove(path)
     await load(vault)
     if (current && (current === path || current.startsWith(path + '/'))) setCurrent(null)
+    syncSoon()
   }
 
   async function openLink(name: string) {
@@ -335,6 +455,8 @@ export default function App() {
     { id: 'side', label: sideOpen ? 'Сховати бічну панель' : 'Показати бічну панель', icon: <PanelLeft size={16} />, keys: 'Ctrl \\', run: () => setSideOpen((v) => !v) },
     { id: 'insp', label: inspOpen ? 'Сховати панель зв’язків' : 'Показати панель зв’язків', icon: <PanelRight size={16} />, keys: 'Ctrl Shift \\', run: () => setInspOpen((v) => !v) },
     ...(['system', 'light', 'dark'] as const).map((p) => ({ id: 'theme-' + p, label: `Тема: ${THEME_NAMES[p].toLowerCase()}`, icon: p === 'system' ? <Monitor size={16} /> : p === 'light' ? <Sun size={16} /> : <Moon size={16} />, run: () => theme.setPref(p) })),
+    { id: 'sync', label: 'Синхронізація…', icon: <Cloud size={16} />, run: () => setDialog({ type: 'sync' }) },
+    ...(syncState !== 'off' ? [{ id: 'sync-now', label: 'Синхронізувати зараз', icon: <RefreshCw size={16} />, run: () => void runSync.current() }] : []),
     { id: 'refresh', label: 'Оновити з диска', icon: <RefreshCw size={16} />, run: refresh },
     { id: 'close', label: 'Закрити сейф', icon: <LogOut size={16} />, run: closeVault },
   ]
@@ -404,6 +526,10 @@ export default function App() {
             <PenTool size={19} />
           </RailBtn>
           <div className="rail-fill" />
+          <RailBtn title={STATUS_TEXT[syncState]} onClick={() => setDialog({ type: 'sync' })}>
+            {syncState === 'off' ? <CloudOff size={19} /> : <Cloud size={19} />}
+            <i className={`sync-dot ${syncState}`} />
+          </RailBtn>
           <RailBtn title={`Тема: ${THEME_NAMES[theme.pref]} (натисніть, щоб змінити)`} onClick={theme.cycle}>
             <ThemeIcon size={19} />
           </RailBtn>
@@ -616,6 +742,21 @@ export default function App() {
 
       {dialog?.type === 'name' && <NameDialog {...dialog} onClose={() => setDialog(null)} />}
       {dialog?.type === 'note' && <NewNoteDialog dir={dialog.dir} template={dialog.template} onClose={() => setDialog(null)} onCreate={(name, t) => createNote(dialog.dir, name, t)} />}
+      {dialog?.type === 'sync' && (
+        <SyncPanel
+          localName={vault.name}
+          account={account}
+          signedIn={!!token}
+          link={link}
+          status={syncState}
+          error={syncErr}
+          onLink={linkCloud}
+          onUnlink={unlinkCloud}
+          onSignOut={signOutCloud}
+          onSyncNow={() => void runSync.current()}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog?.type === 'palette' && <Palette files={files} recent={recent} commands={commands} onOpen={openFile} onCreate={(name) => createNote(selectedDir, name, TEMPLATES[0])} onClose={() => setDialog(null)} />}
     </div>
   )

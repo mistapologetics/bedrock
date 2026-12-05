@@ -1406,3 +1406,166 @@ code {
   color: #fff;
   font-weight: 700;
 }
+
+/* ---------- Синхронізація ---------- */
+.sync-dot {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg, var(--slab));
+  box-sizing: content-box;
+}
+.sync-dot.off {
+  display: none;
+}
+.sync-dot.idle {
+  background: var(--min-malachite);
+}
+.sync-dot.syncing {
+  background: var(--min-amber);
+  animation: pulse 0.9s infinite alternate;
+}
+.sync-dot.offline {
+  background: var(--faint);
+}
+.sync-dot.error {
+  background: var(--min-garnet);
+}
+.sync {
+  display: grid;
+  gap: 14px;
+}
+.sync p {
+  margin: 0;
+}
+.sync-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.sync-head h3 {
+  margin: 0 0 2px;
+}
+.sync-orb {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  color: var(--min-lapis);
+  background: color-mix(in srgb, var(--min-lapis) 13%, transparent);
+}
+.sync-orb.idle {
+  color: var(--min-malachite);
+  background: color-mix(in srgb, var(--min-malachite) 13%, transparent);
+}
+.sync-orb.syncing {
+  color: var(--min-amber);
+  background: color-mix(in srgb, var(--min-amber) 14%, transparent);
+}
+.sync-orb.error {
+  color: var(--min-garnet);
+  background: color-mix(in srgb, var(--min-garnet) 13%, transparent);
+}
+.sync-orb.offline,
+.sync-orb.off {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+}
+.sync-points {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+}
+.sync > .btn.big {
+  justify-content: center;
+  text-decoration: none;
+}
+.sync-vaults {
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
+.sync-vault {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.sync-vault:hover {
+  border-color: var(--line-2);
+}
+.sync-vault.on {
+  border-color: var(--min-lapis);
+  background: color-mix(in srgb, var(--min-lapis) 7%, transparent);
+}
+.sync-vault input {
+  margin-top: 3px;
+  accent-color: var(--min-lapis);
+}
+.sync-vault > span {
+  display: grid;
+  gap: 2px;
+}
+.sync .row {
+  margin-top: 0;
+}
+.sync-card {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--raise);
+}
+.sync-card > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.sync-card b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-state.idle {
+  color: var(--min-malachite);
+}
+.sync-state.error {
+  color: var(--min-garnet);
+}
+.sync-state.syncing {
+  color: var(--min-amber);
+}
+.sync-error {
+  color: var(--min-garnet);
+  font-size: 13px;
+}
+.sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sync-actions .btn:first-child {
+  margin-right: auto;
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
