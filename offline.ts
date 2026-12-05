@@ -74,6 +74,19 @@ self.addEventListener('message', (e) => {
   if (e.data === 'update') self.skipWaiting()
 })
 
+// Нагадування: натиснули на сповіщення — відкриваємо (або показуємо) Бедрок на потрібній нотатці
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  const path = e.notification.data && e.notification.data.path
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const c = list[0]
+      if (c) return c.focus().then(() => path && c.postMessage({ open: path }))
+      return self.clients.openWindow('/' + (path ? '#open=' + encodeURIComponent(path) : ''))
+    }),
+  )
+})
+
 const timeout = (ms) => new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))
 
 self.addEventListener('fetch', (e) => {

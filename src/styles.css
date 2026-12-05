@@ -1986,3 +1986,393 @@ code {
   border-radius: 3px;
   background: var(--min-malachite);
 }
+
+/* ---------- Свайпи в списках (телефон) ---------- */
+.swipe {
+  position: relative;
+  touch-action: pan-y;
+  border-radius: 12px;
+}
+.swipe.moving {
+  overflow: hidden;
+}
+.swipe-body {
+  position: relative;
+  background: var(--bg);
+  transition: transform 0.2s;
+}
+.swipe.moving .swipe-body {
+  transition: none;
+}
+.nav .swipe-body {
+  background: var(--slab);
+}
+.swipe-act {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px;
+  font-weight: 750;
+  font-size: 13.5px;
+  color: #fff;
+  border-radius: 12px;
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+.swipe-act.ready {
+  opacity: 1;
+}
+.swipe-act.left {
+  justify-content: flex-end;
+  background: var(--min-garnet);
+}
+.swipe-act.right {
+  background: var(--min-ochre);
+}
+.list-pin,
+.nrow-pin {
+  color: var(--faint);
+  flex: none;
+}
+
+/* ---------- Сьогодні: завдання з датою ---------- */
+.tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tasks-sub {
+  margin: 10px 12px 4px;
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 12px;
+}
+.task-row:hover {
+  background: var(--surface);
+}
+.task-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 2px solid var(--m-line);
+  color: transparent;
+  transition: all 0.15s;
+}
+.task-check:hover {
+  border-color: var(--m);
+  color: var(--m);
+}
+.task-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 7px 4px;
+  text-align: left;
+}
+.task-text {
+  font-weight: 650;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-when {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--faint);
+  font-weight: 650;
+}
+.task-row.late .task-when {
+  color: var(--min-garnet);
+}
+
+/* ---------- Панель форматування над клавіатурою ---------- */
+.editor-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--kb, 0px);
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--line);
+  animation: rise 0.15s;
+}
+.editor-bar-scroll {
+  flex: 1;
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 4px;
+}
+.editor-bar-scroll::-webkit-scrollbar {
+  display: none;
+}
+.editor-bar button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  color: var(--text);
+}
+.editor-bar button:active {
+  background: var(--surface-2);
+}
+.editor-bar-done {
+  border-left: 1px solid var(--line) !important;
+  border-radius: 0 !important;
+  color: var(--muted) !important;
+}
+.app.typing .doc {
+  padding-bottom: 70px;
+}
+
+/* ---------- Кошик, історія, нагадування ---------- */
+.btn.small {
+  padding: 6px 12px;
+  font-size: 13px;
+  min-height: 0;
+}
+.back {
+  align-self: flex-start;
+  margin-bottom: 8px;
+}
+.preview {
+  max-height: 52vh;
+  overflow: auto;
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  font: 14px/1.6 var(--read);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.empty-note {
+  padding: 22px 0;
+  text-align: center;
+  color: var(--faint);
+  font-weight: 650;
+}
+.trash {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.trash-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 14px;
+}
+.trash-row:hover {
+  background: var(--surface-2);
+}
+.trash-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--muted);
+}
+.trash-main:disabled {
+  cursor: default;
+}
+.trash-main span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.trash-main b {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trash-main small {
+  font-size: 12px;
+  color: var(--faint);
+}
+.icon.danger {
+  color: var(--min-garnet);
+}
+.danger-text {
+  color: var(--min-garnet) !important;
+  margin-top: 10px;
+}
+.menu-note em {
+  font-style: normal;
+  color: var(--faint);
+}
+.remind {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.remind-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.remind-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.remind-row small {
+  font-weight: 500;
+  color: var(--faint);
+}
+.remind-row input {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+/* ---------- Пристрої ---------- */
+.devices {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.devices h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.device {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px 8px 10px;
+  border-radius: 12px;
+  color: var(--muted);
+}
+.device .grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.device b {
+  color: var(--text);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device small {
+  font-size: 12px;
+  color: var(--faint);
+}
+.device.current small {
+  color: var(--min-malachite);
+}
+
+/* ---------- Перегляд фото й PDF ---------- */
+.file-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 16px 120px;
+}
+.file-view img {
+  max-width: min(100%, 1000px);
+  max-height: 75vh;
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+.file-view.pdf {
+  flex: 1;
+  padding: 0 0 calc(var(--dock-h) + 24px);
+}
+.file-view iframe {
+  width: 100%;
+  height: 100%;
+  min-height: 70vh;
+  border: 0;
+}
+.editor img {
+  border-radius: 10px;
+}
+
+/* ---------- Друк і PDF: лише нотатка ---------- */
+@media print {
+  .dock,
+  .bar,
+  .side,
+  .minimap,
+  .toast,
+  .scrim,
+  .link-chip,
+  .kb-done,
+  .editor-bar,
+  .focus-exit,
+  .doc-links,
+  .doc-meta,
+  .doc-mark,
+  .update-toast,
+  .milkdown-block-handle,
+  .milkdown-toolbar {
+    display: none !important;
+  }
+  html,
+  body,
+  .app,
+  .main {
+    background: #fff !important;
+    color: #000 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .app {
+    display: block !important;
+  }
+  .doc {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .title {
+    color: #000 !important;
+  }
+}

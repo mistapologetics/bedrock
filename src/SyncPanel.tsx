@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Cloud, CloudOff, LogOut, RefreshCw, Unlink } from 'lucide-react'
-import { createVault, listVaults, loginUrl, type Account, type CloudVault, type Link } from './sync'
+import { Cloud, CloudOff, LogOut, Monitor, RefreshCw, Smartphone, Unlink } from 'lucide-react'
+import { createVault, listDevices, listVaults, loginUrl, revokeDevice, type Account, type CloudVault, type Device, type Link } from './sync'
 import { Modal } from './ui'
 
 export type SyncStatus = 'off' | 'idle' | 'syncing' | 'error' | 'offline'
@@ -170,6 +170,7 @@ export function SyncPanel(p: Props) {
               </div>
             )}
             {p.error && p.status === 'error' && <p className="sync-error">{p.error}</p>}
+            <Devices onSignOut={p.onSignOut} />
             <div className="sync-actions">
               <button className="btn primary" disabled={p.status === 'syncing'} onClick={p.onSyncNow}>
                 <RefreshCw size={15} className={p.status === 'syncing' ? 'spin' : ''} /> Синхронізувати зараз
@@ -186,5 +187,48 @@ export function SyncPanel(p: Props) {
         {err && <p className="sync-error">{err}</p>}
       </div>
     </Modal>
+  )
+}
+
+// Пристрої, на яких виконано вхід (кожен має свій ключ). Чужий чи загублений — «Від’єднати».
+function Devices({ onSignOut }: { onSignOut(): void }) {
+  const [list, setList] = useState<Device[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const load = () =>
+    listDevices()
+      .then(setList)
+      .catch((e) => setErr(e.message))
+  useEffect(() => void load(), [])
+  const drop = async (d: Device) => {
+    if (d.current) return confirm('Вийти на цьому пристрої? Нотатки лишаться тут, але синхронізація зупиниться.') && onSignOut()
+    if (!confirm(`Від’єднати «${d.device}»? Там знадобиться увійти знову, щоб синхронізувати.`)) return
+    try {
+      await revokeDevice(d.id)
+      await load()
+    } catch (e) {
+      setErr((e as Error).message)
+    }
+  }
+  if (!list) return err ? <p className="sync-error">{err}</p> : null
+  return (
+    <div className="devices">
+      <h4>Пристрої · {list.length}</h4>
+      {list.map((d) => {
+        const phone = /android|iphone|ipad|mobile|телефон/i.test(d.device)
+        return (
+          <div key={d.id} className={`device ${d.current ? 'current' : ''}`}>
+            {phone ? <Smartphone size={18} /> : <Monitor size={18} />}
+            <span className="grow">
+              <b>{d.device}</b>
+              <small>{d.current ? 'цей пристрій' : d.lastUsed ? `був ${ago(new Date(d.lastUsed).getTime())}` : `підключено ${new Date(d.createdAt).toLocaleDateString('uk-UA')}`}</small>
+            </span>
+            <button className="btn ghost small" onClick={() => drop(d)}>
+              {d.current ? 'Вийти' : 'Від’єднати'}
+            </button>
+          </div>
+        )
+      })}
+      {err && <p className="sync-error">{err}</p>}
+    </div>
   )
 }

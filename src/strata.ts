@@ -12,23 +12,24 @@ export const MINERALS = [
 
 export type Mineral = (typeof MINERALS)[number]['id'] | 'granite'
 
+// Вибрані вручну кольори пластів живуть у налаштуваннях сейфу (.bedrock/settings.json) — однакові на всіх пристроях.
+// Раніше вони зберігались лише в цьому браузері (bedrock.strata) — їх переносимо в налаштування.
 const KEY = 'bedrock.strata'
-const overrides = (): Record<string, Mineral> => JSON.parse(localStorage.getItem(KEY) ?? '{}')
+export const legacyColors = (): Record<string, Mineral> => JSON.parse(localStorage.getItem(KEY) ?? '{}')
+export const forgetLegacyColors = () => localStorage.removeItem(KEY)
+let colors: Record<string, Mineral> = {}
+export const setColors = (c: Record<string, Mineral>) => void (colors = c)
 
 export const layerOf = (path: string) => path.split('/')[0]
 
 export function mineralOf(path: string): Mineral {
   const layer = layerOf(path)
   if (!path.includes('/') && /\.(md|excalidraw)$/i.test(path)) return 'granite'
-  const o = overrides()[layer]
+  const o = colors[layer]
   if (o) return o
   let h = 0
   for (const ch of layer) h = (h * 31 + ch.charCodeAt(0)) >>> 0
   return MINERALS[h % MINERALS.length].id
-}
-
-export function setMineral(layer: string, m: Mineral) {
-  localStorage.setItem(KEY, JSON.stringify({ ...overrides(), [layer]: m }))
 }
 
 // Стиль для елемента: CSS-змінна --m бере колір мінералу з теми.

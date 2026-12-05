@@ -10,6 +10,9 @@ export interface Vault {
   tree(): Promise<Entry[]>
   read(path: string): Promise<string>
   write(path: string, data: string): Promise<void>
+  /** Двійкові файли (фото, вкладення). */
+  readBlob(path: string): Promise<Blob>
+  writeBlob(path: string, data: Blob): Promise<void>
   mkdir(path: string): Promise<void>
   remove(path: string): Promise<void>
   move(from: string, to: string): Promise<void>
@@ -70,6 +73,19 @@ export class FsVault implements Vault {
     return (await f.getFile()).text()
   }
 
+  async readBlob(path: string): Promise<Blob> {
+    const d = await this.dir(dirName(path))
+    return (await d.getFileHandle(baseName(path))).getFile()
+  }
+
+  async writeBlob(path: string, data: Blob) {
+    const d = await this.dir(dirName(path), true)
+    const f = await d.getFileHandle(baseName(path), { create: true })
+    const w = await f.createWritable()
+    await w.write(data)
+    await w.close()
+  }
+
   async write(path: string, data: string) {
     const d = await this.dir(dirName(path), true)
     const f = await d.getFileHandle(baseName(path), { create: true })
@@ -108,7 +124,7 @@ export class FsVault implements Vault {
       } catch {
         /* це файл */
       }
-      if (!isDir) return this.write(dst, await this.read(src))
+      if (!isDir) return this.writeBlob(dst, await this.readBlob(src))
       await this.mkdir(dst)
       for await (const c of (await this.dir(src)).values()) await copy(join(src, c.name), join(dst, c.name))
     }
@@ -119,7 +135,7 @@ export class FsVault implements Vault {
 
 // ---------- Сховище браузера ----------
 
-type Rec = { kind: 'file' | 'dir'; data?: string }
+type Rec = { kind: 'file' | 'dir'; data?: string; blob?: Blob }
 
 export class IdbVault implements Vault {
   kind = 'idb' as const
@@ -141,6 +157,7 @@ export class IdbVault implements Vault {
       return d.children!
     }
     for (const [path, rec] of all) {
+      if (path.split('/').some(isHidden)) continue
       if (rec.kind === 'dir') ensureDir(path)
       else ensureDir(dirName(path)).push({ path, name: baseName(path), kind: 'file' })
     }
@@ -150,7 +167,17 @@ export class IdbVault implements Vault {
   async read(path: string) {
     const rec = await get<Rec>(path, this.store)
     if (!rec || rec.kind !== 'file') throw new Error('Файл не знайдено: ' + path)
-    return rec.data ?? ''
+    return rec.blob ? rec.blob.text() : (rec.data ?? '')
+  }
+
+  async readBlob(path: string) {
+    const rec = await get<Rec>(path, this.store)
+    if (!rec || rec.kind !== 'file') throw new Error('Файл не знайдено: ' + path)
+    return rec.blob ?? new Blob([rec.data ?? ''])
+  }
+
+  async writeBlob(path: string, blob: Blob) {
+    await set(path, { kind: 'file', blob } satisfies Rec, this.store)
   }
 
   async write(path: string, data: string) {

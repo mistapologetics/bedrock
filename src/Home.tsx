@@ -1,11 +1,13 @@
 import { useState } from 'react'
-import { ArrowUp, Plus, Search } from 'lucide-react'
+import { ArrowUp, Bell, Check, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
 import { stem, tags } from './md'
 import { mineralOf, mineralStyle } from './strata'
 import { TEMPLATES, type Template } from './templates'
 import type { Entry } from './vault'
 import { countFiles } from './Navigator'
-import { Kbd, Strata } from './ui'
+import { Kbd, Strata, Swipe } from './ui'
+import { ATTACH_DIR } from './data'
+import { dayKey, whenText, type Task } from './tasks'
 
 type Props = {
   tree: Entry[]
@@ -18,6 +20,11 @@ type Props = {
   onLayer(dir: string): void
   onStarter(): void
   onCapture(text: string): Promise<void>
+  pinned: string[]
+  tasks: Task[]
+  onToggleTask(t: Task): void
+  onPin(path: string): void
+  onDelete(path: string): void
 }
 
 const greeting = () => {
@@ -29,9 +36,40 @@ const deep = (e: Entry): string[] => (e.kind === 'file' ? [e.path] : (e.children
 // Огляд: швидкий запис, пласти, нещодавнє, теги, шаблони.
 export function Home(p: Props) {
   const [text, setText] = useState('')
-  const layers = p.tree.filter((e) => e.kind === 'dir')
+  const layers = p.tree.filter((e) => e.kind === 'dir' && e.name !== ATTACH_DIR)
   const date = new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' })
-  const recent = (p.recent.length ? p.recent : p.files).slice(0, 7)
+  const pinned = p.pinned.filter((f) => p.files.includes(f))
+  const recent = (p.recent.length ? p.recent : p.files.filter((f) => /\.(md|excalidraw)$/i.test(f))).filter((f) => !pinned.includes(f)).slice(0, 7)
+  const endOfToday = new Date(dayKey() + 'T23:59:59').getTime()
+  const today = p.tasks.filter((t) => !t.done && t.due <= endOfToday)
+  const soon = p.tasks.filter((t) => !t.done && t.due > endOfToday && t.due < endOfToday + 7 * 86400_000).slice(0, 5)
+  const noteRow = (f: string, isPinned: boolean) => (
+    <Swipe
+      key={f}
+      left={{ label: 'У кошик', icon: <Trash2 size={18} />, run: () => p.onDelete(f) }}
+      right={{ label: isPinned ? 'Відкріпити' : 'Закріпити', icon: isPinned ? <PinOff size={18} /> : <Pin size={18} />, run: () => p.onPin(f) }}
+    >
+      <button className="list-row" style={mineralStyle(mineralOf(f))} onClick={() => p.onOpen(f)}>
+        <i />
+        <span className="list-name">{stem(f)}</span>
+        {isPinned && <Pin size={13} className="list-pin" />}
+        <span className="list-hint">{f.includes('/') ? f.split('/')[0] : ''}</span>
+      </button>
+    </Swipe>
+  )
+  const taskRow = (t: Task) => (
+    <div key={t.path + t.line} className={`task-row ${t.due < Date.now() && t.date !== dayKey() ? 'late' : ''}`} style={mineralStyle(mineralOf(t.path))}>
+      <button className="task-check" aria-label="Виконано" onClick={() => p.onToggleTask(t)}>
+        <Check size={14} />
+      </button>
+      <button className="task-main" onClick={() => p.onOpen(t.path)}>
+        <span className="task-text">{t.text}</span>
+        <span className="task-when">
+          {t.time && <Bell size={12} />} {whenText(t)} · {stem(t.path)}
+        </span>
+      </button>
+    </div>
+  )
   const topTags = (() => {
     const c = new Map<string, number>()
     for (const t of p.index.values()) for (const x of tags(t)) c.set(x, (c.get(x) ?? 0) + 1)
@@ -78,6 +116,25 @@ export function Home(p: Props) {
         <Kbd>Ctrl K</Kbd>
       </button>
 
+      {(today.length > 0 || soon.length > 0) && (
+        <section className="home-sec">
+          <h2>Сьогодні</h2>
+          <div className="tasks">
+            {today.map(taskRow)}
+            {!today.length && <p className="faint small">На сьогодні нічого — найближче:</p>}
+            {soon.length > 0 && today.length > 0 && <h3 className="tasks-sub">Найближчі дні</h3>}
+            {soon.map(taskRow)}
+          </div>
+        </section>
+      )}
+
+      {pinned.length > 0 && (
+        <section className="home-sec">
+          <h2>Закріплені</h2>
+          <div className="list">{pinned.map((f) => noteRow(f, true))}</div>
+        </section>
+      )}
+
       <section className="home-sec">
         <h2>Пласти</h2>
         <div className="cores">
@@ -118,14 +175,7 @@ export function Home(p: Props) {
       {recent.length > 0 && (
         <section className="home-sec">
           <h2>Нещодавні</h2>
-          <div className="list">
-            {recent.map((f) => (
-              <button key={f} className="list-row" style={mineralStyle(mineralOf(f))} onClick={() => p.onOpen(f)}>
-                <i />
-                <span className="list-name">{stem(f)}</span>
-                <span className="list-hint">{f.includes('/') ? f.split('/')[0] : ''}</span>
-              </button>
-            ))}
+          <div className="list">{recent.map((f) => noteRow(f, false))}
           </div>
         </section>
       )}

@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { ChevronRight, Ellipsis, FileText, Folder, Pin, PinOff, Plus, PenTool } from 'lucide-react'
+import { ChevronRight, Ellipsis, FileText, Folder, Image, Pin, PinOff, Plus, PenTool, Trash2 } from 'lucide-react'
+import { Swipe } from './ui'
+import { isImage } from './attach'
 import type { Entry } from './vault'
 import { isDrawing, stem } from './md'
 import { mineralOf, mineralStyle } from './strata'
@@ -15,6 +17,9 @@ type Props = {
   onMenu(path: string, isDir: boolean): void
   onMove(from: string, toDir: string): void
   onPin(): void
+  pinnedNotes: string[]
+  onPinNote(path: string): void
+  onDelete(path: string): void
 }
 
 const OPEN_KEY = 'bedrock.open-dirs'
@@ -62,8 +67,7 @@ export function Navigator(p: Props) {
   const row = (e: Entry, depth: number) => {
     const isDir = e.kind === 'dir'
     const isOpen = open.has(e.path)
-    return (
-      <div key={e.path}>
+    const body = (
         <div
           className={`nrow ${!isDir && p.current === e.path ? 'on' : ''} ${drop === e.path ? 'drop' : ''}`}
           style={{ paddingLeft: 10 + depth * 18 }}
@@ -72,10 +76,11 @@ export function Navigator(p: Props) {
           {...(isDir ? dropProps(e.path) : {})}
         >
           <button className="nrow-main" onClick={() => (isDir ? toggle(e.path) : p.onOpen(e.path))} title={e.path}>
-            {isDir ? <ChevronRight size={14} className={`chev ${isOpen ? 'open' : ''}`} /> : isDrawing(e.path) ? <PenTool size={15} className="ficon" /> : <FileText size={15} className="ficon" />}
+            {isDir ? <ChevronRight size={14} className={`chev ${isOpen ? 'open' : ''}`} /> : isDrawing(e.path) ? <PenTool size={15} className="ficon" /> : isImage(e.path) ? <Image size={15} className="ficon" /> : <FileText size={15} className="ficon" />}
             {isDir && <Folder size={15} className="ficon tinted" />}
             <span className="nrow-name">{isDir ? e.name : stem(e.name)}</span>
             {isDir && <span className="nrow-count">{countFiles(e)}</span>}
+            {!isDir && p.pinnedNotes.includes(e.path) && <Pin size={12} className="nrow-pin" />}
           </button>
           {isDir && (
             <button className="nrow-act" aria-label={`Нова нотатка в «${e.name}»`} onClick={() => p.onNew(e.path)}>
@@ -86,6 +91,20 @@ export function Navigator(p: Props) {
             <Ellipsis size={16} />
           </button>
         </div>
+    )
+    const pinnedHere = p.pinnedNotes.includes(e.path)
+    return (
+      <div key={e.path}>
+        {isDir ? (
+          body
+        ) : (
+          <Swipe
+            left={{ label: 'У кошик', icon: <Trash2 size={17} />, run: () => p.onDelete(e.path) }}
+            right={{ label: pinnedHere ? 'Відкріпити' : 'Закріпити', icon: pinnedHere ? <PinOff size={17} /> : <Pin size={17} />, run: () => p.onPinNote(e.path) }}
+          >
+            {body}
+          </Swipe>
+        )}
         {isDir && isOpen && <div className="nrow-kids">{e.children?.length ? e.children.map((c) => row(c, depth + 1)) : <div className="nempty" style={{ paddingLeft: 40 + depth * 18 }}>порожньо</div>}</div>}
       </div>
     )

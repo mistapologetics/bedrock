@@ -9,13 +9,16 @@
 // Так жодна зміна не губиться, навіть якщо пристрій довго був без інтернету.
 import { clear, createStore, del, get, set } from 'idb-keyval'
 import { baseName, dirName, freeName, type Entry, type Vault } from './vault'
+import { mergeSettings, SETTINGS } from './data'
 
 export const MIST_URL = ((import.meta.env.VITE_MIST_URL as string | undefined) || 'https://mistapologetics.com').replace(/\/+$/, '')
 const TOKEN_KEY = 'bedrock.token'
+export const SIGNED_OUT = 'bedrock-signed-out'
 
 export type Account = { name: string; username: string | null; avatar: string | null; usage?: { bytes: number; limit: number } }
 export type CloudVault = { id: number; name: string; files: number; updatedAt: string }
-export type Link = { vaultId: number; vaultName: string; lastRev: number; synced: Record<string, string>; lastSync?: number }
+export type Link = { vaultId: number; vaultName: string; lastRev: number; synced: Record<string, string>; lastSync?: number; bin?: Record<string, { size: number; hash: string }> }
+export type Device = { id: number; device: string; lastUsed: string | null; createdAt: string; current: boolean }
 type ServerFile = { path: string; content: string | null; hash: string | null; rev: number; deleted: boolean }
 type PushResult = { path: string; ok: true; hash: string | null; rev: number } | { path: string; conflict: true; server: ServerFile | null }
 
@@ -58,6 +61,7 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string }
   if (res.status === 401) {
     localStorage.removeItem(TOKEN_KEY)
+    window.dispatchEvent(new Event(SIGNED_OUT)) // ключ відкликали (напр., «Від’єднати» з іншого пристрою)
     throw new SyncError('auth', data.error || 'Потрібно увійти знову.')
   }
   if (!res.ok || !data.ok) throw new SyncError('server', data.error || `Помилка сервера (${res.status}).`)
@@ -67,6 +71,8 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
 export const fetchAccount = () => api<{ user: Account; usage?: Account['usage'] }>('/api/bedrock/me').then((r) => ({ ...r.user, usage: r.usage }))
 export const listVaults = () => api<{ vaults: CloudVault[] }>('/api/bedrock/vaults').then((r) => r.vaults)
 export const createVault = (name: string) => api<{ vault: CloudVault }>('/api/bedrock/vaults', { method: 'POST', body: { name } }).then((r) => r.vault)
+export const listDevices = () => api<{ devices: Device[] }>('/api/bedrock/devices').then((r) => r.devices)
+export const revokeDevice = (id: number) => api(`/api/bedrock/devices?id=${id}`, { method: 'DELETE' })
 export async function signOut() {
   await api('/api/bedrock/me', { method: 'DELETE' }).catch(() => {})
   localStorage.removeItem(TOKEN_KEY)
@@ -82,16 +88,18 @@ export const clearLinks = () => clear(links)
 
 // ---------- Синхронізація ----------
 
-// Що синхронізуємо: нотатки й малюнки, а також папки (у протоколі — шлях із «/» у кінці, щоб і порожні пласти
-// з'являлися на інших пристроях). Правила назв ті самі, що на сервері: файл із недопустимою назвою просто
-// пропускаємо, щоб він не зупиняв синхронізацію всього іншого.
-const SYNCABLE = /\.(md|excalidraw|canvas|txt)$/i
+// Що синхронізуємо: нотатки, малюнки, фото й PDF-вкладення, а також папки (у протоколі — шлях із «/» у кінці, щоб
+// і порожні пласти з'являлися на інших пристроях) і налаштування сейфу. Правила назв ті самі, що на сервері: файл
+// із недопустимою назвою просто пропускаємо, щоб він не зупиняв синхронізацію всього іншого.
+const SYNCABLE = /\.(md|excalidraw|canvas|txt|png|jpe?g|webp|gif|pdf)$/i
+export const BINARY = /\.(png|jpe?g|webp|gif|pdf)$/i
 const okPath = (p: string, dir: boolean) =>
-  p.length <= 400 &&
-  !p.includes('\\') &&
-  !/[\u0000-\u001f\u007f:*?"<>|]/.test(p) &&
-  p.split('/').every((s) => s.trim() && s === s.trim() && !s.startsWith('.')) &&
-  (dir || SYNCABLE.test(p))
+  p === SETTINGS ||
+  (p.length <= 400 &&
+    !p.includes('\\') &&
+    !/[\u0000-\u001f\u007f:*?"<>|]/.test(p) &&
+    p.split('/').every((s) => s.trim() && s === s.trim() && !s.startsWith('.')) &&
+    (dir || SYNCABLE.test(p)))
 const flat = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? [e.path + '/', ...flat(e.children ?? [])] : [e.path]))
 const isDirPath = (p: string) => p.endsWith('/')
 const enc = new TextEncoder()
@@ -99,6 +107,16 @@ export async function sha256(s: string) {
   const buf = await crypto.subtle.digest('SHA-256', enc.encode(s))
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
+
+// Двійкові файли їдуть на сервер текстом base64 (відбиток рахується від цього тексту).
+export const toBase64 = (b: Blob) =>
+  new Promise<string>((ok, bad) => {
+    const r = new FileReader()
+    r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, ''))
+    r.onerror = () => bad(r.error)
+    r.readAsDataURL(b)
+  })
+export const fromBase64 = (s: string) => new Blob([Uint8Array.from(atob(s), (c) => c.charCodeAt(0))])
 
 async function conflictPath(v: Vault, path: string) {
   const ext = /\.[^.]+$/.exec(baseName(path))?.[0] ?? ''
@@ -109,38 +127,93 @@ async function conflictPath(v: Vault, path: string) {
 }
 
 export type SyncReport = { pulled: string[]; pushed: number; conflicts: string[] }
+export type SyncHooks = {
+  /** Файл зараз буде перезаписано версією з іншого пристрою — можна зберегти стару в історію. */
+  beforeOverwrite?(path: string, old: string): Promise<void>
+  /** Файл видалили на іншому пристрої — у себе кладемо в кошик, а не стираємо. */
+  remove?(path: string): Promise<void>
+}
 
 // Невеликий запас назад у часі: зміна, записана іншим запитом на мить раніше, не проскочить повз нас.
 const OVERLAP_MS = 120_000
 
-export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
+type Local = { hash: string; content?: string; blob?: Blob }
+
+export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Promise<SyncReport> {
   const report: SyncReport = { pulled: [], pushed: 0, conflicts: [] }
+  const bin = (link.bin ??= {})
 
   // Що зараз лежить у сейфі
-  const local = new Map<string, { content: string; hash: string }>()
+  const local = new Map<string, Local>()
   const EMPTY = await sha256('')
-  for (const path of flat(await v.tree())) {
+  const paths = flat(await v.tree())
+  if (await v.exists(SETTINGS)) paths.push(SETTINGS)
+  for (const path of paths) {
     if (isDirPath(path)) {
       if (okPath(path.slice(0, -1), true)) local.set(path, { content: '', hash: EMPTY })
       continue
     }
     if (!okPath(path, false)) continue
+    if (BINARY.test(path)) {
+      // фото не перечитуємо щоразу: якщо розмір той самий — відбиток із пам'яті
+      const blob = await v.readBlob(path).catch(() => null)
+      if (!blob) continue
+      const known = bin[path]
+      if (known && known.size === blob.size) local.set(path, { hash: known.hash, blob })
+      else {
+        const content = await toBase64(blob)
+        const hash = await sha256(content)
+        bin[path] = { size: blob.size, hash }
+        local.set(path, { hash, content, blob })
+      }
+      continue
+    }
     const content = await v.read(path).catch(() => null)
     if (content !== null) local.set(path, { content, hash: await sha256(content) })
   }
+  const contentOf = async (f: Local) => (f.content ??= f.blob ? await toBase64(f.blob) : '')
   const dirGone: string[] = [] // папки, видалені на іншому пристрої: прибираємо в кінці, якщо в них нічого не лишилось
 
   const writeLocal = async (path: string, content: string) => {
-    await v.write(path, content)
-    local.set(path, { content, hash: await sha256(content) })
+    const mine = local.get(path)
+    if (mine && !BINARY.test(path) && path !== SETTINGS) await hooks.beforeOverwrite?.(path, await contentOf(mine)).catch(() => {})
+    const hash = await sha256(content)
+    if (BINARY.test(path)) {
+      const blob = fromBase64(content)
+      await v.writeBlob(path, blob)
+      bin[path] = { size: blob.size, hash }
+    } else {
+      if (path === SETTINGS) await v.mkdir(dirName(SETTINGS)).catch(() => {})
+      await v.write(path, content)
+    }
+    local.set(path, { content, hash })
   }
   // Зберегти нашу версію як конфліктну копію (вона піде на сервер як новий файл)
   const keepAsConflict = async (path: string) => {
     const mine = local.get(path)
     if (!mine) return
     const copy = await conflictPath(v, path)
-    await writeLocal(copy, mine.content)
+    await writeLocal(copy, await contentOf(mine))
     report.conflicts.push(copy)
+  }
+  // Змінено і тут, і там: налаштування зливаємо, а для решти лишаємо обидві версії
+  const bothChanged = async (path: string, server: ServerFile) => {
+    if (path === SETTINGS) {
+      await writeLocal(path, mergeSettings(await contentOf(local.get(path)!), server.content ?? ''))
+      link.synced[path] = server.hash!
+      report.pulled.push(path)
+      return
+    }
+    await keepAsConflict(path)
+    await writeLocal(path, server.content ?? '')
+    link.synced[path] = server.hash!
+    report.pulled.push(path)
+  }
+  const removeLocal = async (path: string) => {
+    if (hooks.remove && path !== SETTINGS) await hooks.remove(path)
+    else await v.remove(path)
+    local.delete(path)
+    delete bin[path]
   }
 
   // 1. Забрати нове з сервера
@@ -169,9 +242,8 @@ export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
       if (f.deleted) {
         if (!mine) delete link.synced[f.path]
         else if (synced && mine.hash === synced) {
-          // ми файл не міняли — видаляємо й у себе
-          await v.remove(f.path)
-          local.delete(f.path)
+          // ми файл не міняли — прибираємо й у себе (у кошик)
+          await removeLocal(f.path)
           delete link.synced[f.path]
           report.pulled.push(f.path)
         } else delete link.synced[f.path] // ми його змінили або створили — лишаємо, він піде на сервер як новий
@@ -188,11 +260,7 @@ export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
         report.pulled.push(f.path)
         continue
       }
-      // змінено і тут, і там
-      await keepAsConflict(f.path)
-      await writeLocal(f.path, f.content ?? '')
-      link.synced[f.path] = f.hash!
-      report.pulled.push(f.path)
+      await bothChanged(f.path, f)
     }
     if (!res.more || !res.files.length) break
     since = res.files[res.files.length - 1].rev
@@ -209,7 +277,7 @@ export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
   // 2. Віддати свої зміни (другий прохід — для конфліктних копій, що з'явилися в першому)
   for (let pass = 0; pass < 2; pass++) {
     const changes: { path: string; content: string | null; base: string | null }[] = []
-    for (const [path, f] of local) if (f.hash !== link.synced[path]) changes.push({ path, content: f.content, base: link.synced[path] ?? null })
+    for (const [path, f] of local) if (f.hash !== link.synced[path]) changes.push({ path, content: await contentOf(f), base: link.synced[path] ?? null })
     for (const path of Object.keys(link.synced)) if (!local.has(path)) changes.push({ path, content: null, base: link.synced[path] })
     if (!changes.length) break
 
@@ -251,19 +319,18 @@ export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
         if (!mine) {
           // ми видалили, а хтось змінив — повертаємо змінену версію
           await writeLocal(r.path, s.content ?? '')
+          link.synced[r.path] = s.hash!
+          report.pulled.push(r.path)
         } else {
-          await keepAsConflict(r.path)
-          await writeLocal(r.path, s.content ?? '')
+          await bothChanged(r.path, s)
           newFiles = true
         }
-        link.synced[r.path] = s.hash!
-        report.pulled.push(r.path)
       }
     }
     if (!newFiles) break
   }
 
+  for (const p of Object.keys(bin)) if (!local.has(p)) delete bin[p]
   link.lastSync = Date.now()
   return report
 }
-

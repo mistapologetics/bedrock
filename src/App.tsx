@@ -3,8 +3,11 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronDown,
+  Archive,
+  Bell,
   Cloud,
   CloudOff,
+  History,
   Ellipsis,
   FilePlus,
   FolderInput,
@@ -19,24 +22,33 @@ import {
   Moon,
   Pencil,
   PenTool,
+  Pin,
+  PinOff,
   Plus,
+  Printer,
   RefreshCw,
   Search as SearchIcon,
   Sun,
   Trash2,
   Undo2,
 } from 'lucide-react'
+import { ATTACH_DIR, cleanTrash, emptySettings, moveHistory, purgeTrash, readSettings, restoreTrash, SETTINGS, snapshot, toTrash, writeSettings, type Settings, type TrashItem } from './data'
+import { fileUrl, forgetUrls, isImage, isPdf, resolveImage, saveAttachment } from './attach'
+import { findTasks, reminderText, toggleTask, type Task } from './tasks'
+import { exportZip } from './exporter'
+import { EditorBar, HistorySheet, ReminderSheet, TrashSheet } from './Extras'
+import type { EditorApi } from './NoteEditor'
 import { baseName, canOpenFolders, dirName, forgetVault, freeName, IdbVault, join, lastVault, pickFolder, rememberVault, reopenFolder, type Entry, type Vault } from './vault'
 import { DRAW_EXT, headings, isDrawing, isNote, linksTo, NOTE_EXT, outgoing, renameLinks, resolve, snippet, stem, tags } from './md'
 import { fill, STARTER_FOLDERS, TEMPLATES, WELCOME, type Template } from './templates'
-import { layerOf, mineralOf, mineralStyle, MINERALS, setMineral, type Mineral } from './strata'
+import { forgetLegacyColors, layerOf, legacyColors, mineralOf, mineralStyle, MINERALS, setColors, type Mineral } from './strata'
 import { Logo, NameDialog, Sheet, Strata, THEME_NAMES, useMedia, useTheme, type ThemePref } from './ui'
 import { Navigator, revealInNav } from './Navigator'
 import { NoteEditor } from './NoteEditor'
 import { Home } from './Home'
 import { Search, type Command } from './Search'
 import { CreateSheet, type Kind } from './Create'
-import { captureToken, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
+import { captureToken, SIGNED_OUT, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
 import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
 
 const DrawingView = lazy(() => import('./DrawingView'))
@@ -51,6 +63,9 @@ type Panel =
   | { type: 'item'; path: string; isDir: boolean }
   | { type: 'move'; path: string }
   | { type: 'name'; title: string; value: string; onSubmit(v: string): void }
+  | { type: 'trash' }
+  | { type: 'history'; path: string }
+  | { type: 'remind' }
 
 const flatFiles = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? flatFiles(e.children ?? []) : [e.path]))
 const flatDirs = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? [e.path, ...flatDirs(e.children ?? [])] : []))
@@ -80,7 +95,12 @@ export default function App() {
   const [focus, setFocus] = useState(false)
   const [typing, setTyping] = useState(false)
   const [caretLink, setCaretLink] = useState<string | null>(null)
-  const [toast, setToast] = useState<{ text: string; open?: string } | null>(null)
+  const [toast, setToast] = useState<{ text: string; open?: string; action?: { label: string; run(): void } } | null>(null)
+  const [settings, setSettings] = useState<Settings>(emptySettings)
+  const [inEditor, setInEditor] = useState(false)
+  const [editor, setEditor] = useState<EditorApi | null>(null)
+  const [fileView, setFileView] = useState<string | null>(null)
+  const photoInput = useRef<HTMLInputElement>(null)
   const [, repaint] = useState(0)
   const pending = useRef<{ path: string; data: string } | null>(null)
   const timer = useRef(0)
@@ -120,10 +140,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const say = (text: string, open?: string) => {
+  const say = (text: string, open?: string, action?: { label: string; run(): void }) => {
     clearTimeout(toastTimer.current)
-    setToast({ text, open })
-    toastTimer.current = window.setTimeout(() => setToast(null), 4000)
+    setToast({ text, open, action })
+    toastTimer.current = window.setTimeout(() => setToast(null), action ? 6000 : 4000)
   }
 
   // ---------- Збереження ----------
@@ -135,6 +155,7 @@ export default function App() {
     pending.current = null
     try {
       await vault.write(p.path, p.data)
+      if (isNote(p.path)) void snapshot(vault.name, p.path, p.data).catch(() => {})
       setStatus(pending.current ? 'saving' : 'saved')
       syncSoon()
     } catch (e) {
@@ -180,6 +201,9 @@ export default function App() {
     // нотатки в сховищі браузера: просимо браузер не видаляти їх самостійно (при нестачі місця чи «давно не заходили»)
     if (v.kind === 'idb') navigator.storage?.persisted?.().then((ok) => ok || navigator.storage.persist()).catch(() => {})
     setVault(v)
+    forgetUrls()
+    await loadSettings(v)
+    void cleanTrash(v).catch(() => {})
     let t = await load(v)
     if (!t.length) {
       await v.write('Ласкаво просимо.md', WELCOME)
@@ -187,6 +211,37 @@ export default function App() {
     }
     const lastFile = localStorage.getItem(`bedrock.last:${v.name}`)
     if (lastFile && flatFiles(t).includes(lastFile)) openFile(lastFile, v)
+  }
+
+  // ---------- Налаштування сейфу (синхронізуються) ----------
+
+  async function loadSettings(v: Vault) {
+    let s = await readSettings(v)
+    // кольори, вибрані раніше (до налаштувань сейфу), переносимо один раз
+    const old = legacyColors()
+    if (Object.keys(old).length) {
+      s = { ...s, colors: { ...old, ...s.colors } }
+      await writeSettings(v, s).catch(() => {})
+      forgetLegacyColors()
+    }
+    setColors(s.colors)
+    setSettings(s)
+    return s
+  }
+
+  async function saveSettings(next: Settings) {
+    if (!vault) return
+    setColors(next.colors)
+    setSettings(next)
+    await writeSettings(vault, next)
+    syncSoon()
+  }
+
+  const isPinned = (path: string) => settings.pinned.includes(path)
+  const togglePin = (path: string) => {
+    const on = isPinned(path)
+    void saveSettings({ ...settings, pinned: on ? settings.pinned.filter((x) => x !== path) : [path, ...settings.pinned] })
+    say(on ? 'Відкріплено' : 'Закріплено на огляді')
   }
 
   async function refresh() {
@@ -216,14 +271,19 @@ export default function App() {
     try {
       await flush()
       const work: Link = structuredClone(l)
-      const report = await syncVault(v, work)
+      const report = await syncVault(v, work, {
+        beforeOverwrite: (path, old) => (isNote(path) ? snapshot(v.name, path, old, true) : Promise.resolve()),
+        remove: (path) => toTrash(v, path, false).then(() => {}),
+      })
       // поки синхронізували, сейф могли закрити або від'єднати
       if (live.current.vault !== v || live.current.link?.vaultId !== l.vaultId) return
       await saveLink(v.name, work)
       setLink(work)
       setSync('idle')
       setSyncErr(null)
+      if (report.pulled.includes(SETTINGS)) await loadSettings(v)
       if (report.pulled.length || report.conflicts.length) {
+        forgetUrls()
         await load(v)
         const cur = live.current.current
         if (cur && report.pulled.includes(cur) && !pending.current) {
@@ -243,6 +303,12 @@ export default function App() {
       if (syncAgain.current) (syncAgain.current = false), syncSoon(500)
     }
   }
+
+  useEffect(() => {
+    const out = () => (setToken(null), setAccount(null))
+    window.addEventListener(SIGNED_OUT, out)
+    return () => window.removeEventListener(SIGNED_OUT, out)
+  }, [])
 
   useEffect(() => {
     if (!token) return
@@ -303,7 +369,10 @@ export default function App() {
   async function openFile(path: string, v = vault) {
     if (!v) return
     await flush()
-    const text = await v.read(path).catch(() => '')
+    const binary = isImage(path) || isPdf(path)
+    const text = binary ? '' : await v.read(path).catch(() => '')
+    if (binary) setFileView(await fileUrl(v, path).catch(() => null))
+    else if (isNote(path)) void snapshot(v.name, path, text, true).catch(() => {})
     setCurrent(path)
     setContent(text)
     setVersion((x) => x + 1)
@@ -390,6 +459,14 @@ export default function App() {
         await vault.write(target, renameLinks(text, oldName, newName))
       }
     }
+    await moveHistory(vault.name, from, to, files).catch(() => {})
+    const moved = (p: string) => (p === from || p.startsWith(from + '/') ? to + p.slice(from.length) : p)
+    if (settings.pinned.some((p) => moved(p) !== p)) await saveSettings({ ...settings, pinned: settings.pinned.map(moved) })
+    if (layerOf(from) === from && settings.colors[from] && !to.includes('/')) {
+      const { [from]: c, ...rest } = settings.colors
+      await saveSettings({ ...settings, pinned: settings.pinned.map(moved), colors: { ...rest, [to]: c } })
+    }
+    forgetUrls()
     await load(vault)
     if (current && (current === from || current.startsWith(from + '/'))) await openFile(to + current.slice(from.length))
     syncSoon()
@@ -401,16 +478,99 @@ export default function App() {
     setPanel({ type: 'name', title: 'Нова назва', value: isFile ? stem(path) : baseName(path), onSubmit: (name) => move(path, join(dirName(path), name + ext)) })
   }
 
+  // Видалене йде в кошик (30 днів) — тож без «Ви впевнені?», натомість «Повернути» в підказці.
   async function remove(path: string) {
     if (!vault) return
     const isDir = !files.includes(path)
-    if (!confirm(isDir ? `Видалити папку «${baseName(path)}» з усім вмістом?` : `Видалити «${stem(path)}»?`)) return
+    await flush()
     if (pending.current?.path.startsWith(path)) pending.current = null
-    await vault.remove(path)
+    const item = await toTrash(vault, path, isDir)
+    if (settings.pinned.some((p) => p === path || p.startsWith(path + '/'))) await saveSettings({ ...settings, pinned: settings.pinned.filter((p) => p !== path && !p.startsWith(path + '/')) })
     await load(vault)
     if (current && (current === path || current.startsWith(path + '/'))) setCurrent(null)
     setPanel(null)
+    say(`«${isDir ? baseName(path) : stem(path)}» у кошику`, undefined, { label: 'Повернути', run: () => void restore(item) })
     syncSoon()
+  }
+
+  async function restore(item: TrashItem) {
+    if (!vault) return
+    const to = await restoreTrash(vault, item)
+    await load(vault)
+    say(`Відновлено «${item.isDir ? baseName(to) : stem(to)}»`, item.isDir ? undefined : to)
+    syncSoon()
+  }
+
+  // Повернути старішу версію нотатки (теперішня теж лишиться в історії)
+  async function restoreVersion(path: string, text: string) {
+    if (!vault) return
+    await flush()
+    const now = await vault.read(path).catch(() => '')
+    await snapshot(vault.name, path, now, true)
+    await vault.write(path, text)
+    setIndex((m) => new Map(m).set(path, text))
+    if (path === current) (setContent(text), setVersion((x) => x + 1))
+    setPanel(null)
+    say('Версію відновлено')
+    syncSoon()
+  }
+
+  // ---------- Фото, завдання, нагадування, вивантаження ----------
+
+  async function attach(file: File) {
+    if (!vault) throw new Error('Сейф не відкрито')
+    const path = await saveAttachment(vault, file)
+    await load(vault)
+    syncSoon()
+    return path
+  }
+
+  async function pickPhotos(list: FileList | null) {
+    if (!list?.length || !editor) return
+    for (const f of [...list]) {
+      try {
+        editor.image(await attach(f))
+      } catch (e) {
+        say('Не вдалося додати фото: ' + (e as Error).message)
+      }
+    }
+  }
+
+  async function setTask(t: Task) {
+    if (!vault) return
+    if (t.path === current) await flush()
+    const text = await vault.read(t.path).catch(() => null)
+    if (text === null) return
+    const next = toggleTask(text, t.line)
+    await vault.write(t.path, next)
+    setIndex((m) => new Map(m).set(t.path, next))
+    if (t.path === current) (setContent(next), setVersion((x) => x + 1))
+    syncSoon()
+  }
+
+  function addReminder(date: string, time?: string) {
+    setPanel(null)
+    if (!editor) return
+    editor.task(true)
+    editor.append(reminderText(date, time))
+    if (time && 'Notification' in window && Notification.permission === 'default') void Notification.requestPermission()
+  }
+
+  async function downloadZip() {
+    if (!vault) return
+    await flush()
+    say('Пакую сейф…')
+    try {
+      await exportZip(vault)
+    } catch (e) {
+      say('Не вдалося: ' + (e as Error).message)
+    }
+  }
+
+  async function printNote(path: string) {
+    if (path !== current) await openFile(path)
+    setPanel(null)
+    setTimeout(() => window.print(), 400)
   }
 
   async function openLink(name: string) {
@@ -458,9 +618,11 @@ export default function App() {
       // скільки займає клавіатура знизу — щоб кнопки над нею не ховались за неї (iOS)
       document.documentElement.style.setProperty('--kb', kb ? `${Math.max(0, innerHeight - h - (vv?.offsetTop ?? 0))}px` : '0px')
       setTyping(kb)
+      setInEditor(el instanceof HTMLElement && !!el.closest('.editor'))
     }
     const later = () => setTimeout(check, 350)
     const rotate = () => ((full = 0), setTimeout(check, 600))
+    check() // повна висота екрана — ще до того, як з'явиться клавіатура
     vv?.addEventListener('resize', check)
     window.addEventListener('resize', check)
     window.addEventListener('orientationchange', rotate)
@@ -484,6 +646,47 @@ export default function App() {
   const wordCount = useMemo(() => words(noteText), [noteText])
   const backlinks = useMemo(() => (current ? [...index].filter(([p, t]) => p !== current && linksTo(t, stem(current))).map(([p]) => p) : []), [index, current])
 
+  const tasks = useMemo(() => findTasks(index), [index])
+
+  // Нагадування з часом: сповіщення, коли настав час (поки Бедрок відкритий чи працює як застосунок)
+  useEffect(() => {
+    if (!vault || !('Notification' in window)) return
+    const KEY = 'bedrock.notified'
+    const check = () => {
+      if (Notification.permission !== 'granted') return
+      const done = new Set<string>(JSON.parse(localStorage.getItem(KEY) ?? '[]'))
+      const now = Date.now()
+      for (const t of tasks) {
+        const id = `${vault.name}|${t.path}|${t.text}|${t.date} ${t.time}`
+        if (t.done || !t.time || t.due > now || now - t.due > 6 * 3600_000 || done.has(id)) continue
+        done.add(id)
+        const body = `${t.time} · ${stem(t.path)}`
+        const plain = () => void new Notification(t.text, { body, tag: id })
+        Promise.resolve(navigator.serviceWorker?.getRegistration())
+          .then((r) => (r ? r.showNotification(t.text, { body, tag: id, data: { path: t.path }, icon: '/icon.svg' }) : plain()))
+          .catch(plain)
+      }
+      localStorage.setItem(KEY, JSON.stringify([...done].slice(-300)))
+    }
+    check()
+    const timer = setInterval(check, 30_000)
+    return () => clearInterval(timer)
+  }, [vault, tasks])
+
+  // Натиснули на сповіщення — відкриваємо нотатку
+  useEffect(() => {
+    if (!vault) return
+    const onMsg = (e: MessageEvent) => typeof e.data?.open === 'string' && void openFile(e.data.open)
+    navigator.serviceWorker?.addEventListener('message', onMsg)
+    const m = /^#open=(.+)$/.exec(location.hash)
+    if (m) {
+      history.replaceState(null, '', location.pathname + location.search)
+      void openFile(decodeURIComponent(m[1]))
+    }
+    return () => navigator.serviceWorker?.removeEventListener('message', onMsg)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault])
+
   const jumpTo = (i: number) => {
     setPanel(null)
     document.querySelectorAll('.editor .ProseMirror :is(h1,h2,h3,h4,h5,h6)')[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -500,6 +703,11 @@ export default function App() {
     ...(['system', 'light', 'dark'] as const).map((p) => ({ id: 'theme-' + p, label: `Тема: ${THEME_NAMES[p].toLowerCase()}`, icon: p === 'system' ? <Monitor size={17} /> : p === 'light' ? <Sun size={17} /> : <Moon size={17} />, run: () => theme.setPref(p) })),
     { id: 'sync', label: 'Синхронізація', icon: <Cloud size={17} />, run: () => setPanel({ type: 'sync' }) },
     ...(syncState !== 'off' ? [{ id: 'sync-now', label: 'Синхронізувати зараз', icon: <RefreshCw size={17} />, run: () => void runSync.current() }] : []),
+    ...(current && isNote(current) && editor ? [{ id: 'remind', label: 'Додати нагадування', icon: <Bell size={17} />, run: () => setPanel({ type: 'remind' }) }] : []),
+    ...(current && isNote(current) ? [{ id: 'history', label: 'Історія версій', icon: <History size={17} />, run: () => setPanel({ type: 'history', path: current }) }] : []),
+    ...(current && isNote(current) ? [{ id: 'print', label: 'Друк або PDF', icon: <Printer size={17} />, run: () => printNote(current) }] : []),
+    { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
+    { id: 'zip', label: 'Завантажити весь сейф (.zip)', icon: <Archive size={17} />, run: downloadZip },
     { id: 'refresh', label: 'Перечитати файли', icon: <RefreshCw size={17} />, run: refresh },
     { id: 'close', label: 'Закрити сейф', icon: <LogOut size={17} />, run: closeVault },
   ]
@@ -556,6 +764,9 @@ export default function App() {
       onMenu={(path, isDir) => setPanel({ type: 'item', path, isDir })}
       onMove={(from, dir) => move(from, join(dir, baseName(from)))}
       onPin={() => (setPinned(!pinned), setPanel(null))}
+      pinnedNotes={settings.pinned}
+      onPinNote={togglePin}
+      onDelete={remove}
     />
   )
 
@@ -666,7 +877,16 @@ export default function App() {
                   ))}
                 </div>
               </div>
-              <NoteEditor key={current + version} initial={content} onChange={change} onOpenLink={openLink} onCaretLink={setCaretLink} />
+              <NoteEditor
+                key={current + version}
+                initial={content}
+                onChange={change}
+                onOpenLink={openLink}
+                onCaretLink={setCaretLink}
+                onUpload={attach}
+                resolveUrl={(url) => resolveImage(vault, url, current)}
+                onReady={setEditor}
+              />
               {(backlinks.length > 0 || outLinks.length > 0) && (
                 <footer className="doc-links">
                   {backlinks.length > 0 && (
@@ -700,6 +920,15 @@ export default function App() {
                 </footer>
               )}
             </div>
+          ) : fileView && isImage(current) ? (
+            <div className="file-view">
+              <img src={fileView} alt={baseName(current)} />
+              <p className="faint small">{baseName(current)}</p>
+            </div>
+          ) : fileView && isPdf(current) ? (
+            <div className="file-view pdf">
+              <iframe src={fileView} title={baseName(current)} />
+            </div>
           ) : (
             <div className="empty-state">Цей тип файлу Бедрок поки не відкриває.</div>
           )
@@ -716,6 +945,11 @@ export default function App() {
               onLayer={(d) => (revealInNav(d + '/x'), openNav())}
               onStarter={createStarter}
               onCapture={capture}
+              pinned={settings.pinned}
+              tasks={tasks}
+              onToggleTask={setTask}
+              onPin={togglePin}
+              onDelete={remove}
             />
           </div>
         )}
@@ -738,7 +972,12 @@ export default function App() {
         </button>
       )}
 
-      {typing && (
+      {typing && inEditor && editor && current && isNote(current) && (
+        <EditorBar api={editor} onPhoto={() => photoInput.current?.click()} onRemind={() => setPanel({ type: 'remind' })} onDone={() => (document.activeElement as HTMLElement | null)?.blur()} />
+      )}
+      <input ref={photoInput} type="file" accept="image/*" multiple hidden onChange={(e) => (void pickPhotos(e.target.files), (e.target.value = ''))} />
+
+      {typing && !(inEditor && editor && current && isNote(current)) && (
         <button className="kb-done" onMouseDown={(e) => e.preventDefault()} onClick={() => (document.activeElement as HTMLElement | null)?.blur()}>
           <ChevronDown size={18} /> Готово
         </button>
@@ -775,6 +1014,11 @@ export default function App() {
           {toast.open && (
             <button onClick={() => (openFile(toast.open!), setToast(null))}>
               Відкрити <ArrowRight size={14} />
+            </button>
+          )}
+          {toast.action && (
+            <button onClick={() => (toast.action!.run(), setToast(null))}>
+              <Undo2 size={14} /> {toast.action.label}
             </button>
           )}
         </div>
@@ -814,6 +1058,21 @@ export default function App() {
             <button onClick={() => setPanel({ type: 'move', path: itemPanel.path })}>
               <FolderInput size={18} /> Перемістити…
             </button>
+            {!itemPanel.isDir && (
+              <button onClick={() => (togglePin(itemPanel.path), close())}>
+                {isPinned(itemPanel.path) ? <PinOff size={18} /> : <Pin size={18} />} {isPinned(itemPanel.path) ? 'Відкріпити з огляду' : 'Закріпити на огляді'}
+              </button>
+            )}
+            {!itemPanel.isDir && isNote(itemPanel.path) && (
+              <button onClick={() => setPanel({ type: 'history', path: itemPanel.path })}>
+                <History size={18} /> Історія версій
+              </button>
+            )}
+            {!itemPanel.isDir && isNote(itemPanel.path) && (
+              <button onClick={() => printNote(itemPanel.path)}>
+                <Printer size={18} /> Друк або PDF
+              </button>
+            )}
             {itemPanel.path === current && (
               <button onClick={() => (close(), toggleFocus())}>
                 <Maximize2 size={18} /> Режим фокусу
@@ -824,13 +1083,13 @@ export default function App() {
                 <span>Колір пласту</span>
                 <div>
                   {MINERALS.map((m) => (
-                    <button key={m.id} title={m.name} className={mineralOf(itemPanel.path + '/') === m.id ? 'on' : ''} style={mineralStyle(m.id)} onClick={() => (setMineral(itemPanel.path, m.id), repaint((x) => x + 1))} />
+                    <button key={m.id} title={m.name} className={mineralOf(itemPanel.path + '/') === m.id ? 'on' : ''} style={mineralStyle(m.id)} onClick={() => (void saveSettings({ ...settings, colors: { ...settings.colors, [itemPanel.path]: m.id } }), repaint((x) => x + 1))} />
                   ))}
                 </div>
               </div>
             )}
             <button className="danger" onClick={() => remove(itemPanel.path)}>
-              <Trash2 size={18} /> Видалити
+              <Trash2 size={18} /> У кошик
             </button>
           </div>
         </Sheet>
@@ -868,6 +1127,12 @@ export default function App() {
                 <Maximize2 size={18} /> Режим фокусу
               </button>
             )}
+            <button onClick={() => setPanel({ type: 'trash' })}>
+              <Trash2 size={18} /> Кошик
+            </button>
+            <button onClick={() => (close(), downloadZip())}>
+              <Archive size={18} /> Завантажити весь сейф (.zip)
+            </button>
             <button onClick={() => (close(), refresh())}>
               <RefreshCw size={18} /> Перечитати файли
             </button>
@@ -880,6 +1145,11 @@ export default function App() {
           </div>
         </Sheet>
       )}
+      {panel?.type === 'trash' && <TrashSheet vault={vault} onRestore={restore} onPurge={(ids) => purgeTrash(vault, ids)} onClose={close} />}
+      {panel?.type === 'history' && (
+        <HistorySheet vaultName={vault.name} path={panel.path} current={index.get(panel.path) ?? ''} onRestore={(text) => restoreVersion(panel.path, text)} onClose={close} />
+      )}
+      {panel?.type === 'remind' && <ReminderSheet onAdd={addReminder} onClose={close} />}
       {panel?.type === 'sync' && (
         <SyncPanel
           localName={vault.name}

@@ -163,3 +163,52 @@ export function useMedia(q: string) {
 }
 
 export const Kbd = ({ children }: { children: React.ReactNode }) => <kbd className="kbd">{children}</kbd>
+
+// Свайп рядка на телефоні: вліво — одна дія (видалити), вправо — інша (закріпити).
+type SwipeAct = { label: string; icon: React.ReactNode; run(): void }
+export function Swipe({ children, left, right, className = '' }: { children: React.ReactNode; left?: SwipeAct; right?: SwipeAct; className?: string }) {
+  const [dx, setDx] = useState(0)
+  const t = useRef<{ x: number; y: number; on: boolean; off: boolean } | null>(null)
+  const LIMIT = 90
+  const clamp = (v: number) => Math.max(left ? -130 : 0, Math.min(right ? 130 : 0, v))
+  return (
+    <div
+      className={`swipe ${dx ? 'moving' : ''} ${className}`}
+      onTouchStart={(e) => (t.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, on: false, off: false })}
+      onTouchMove={(e) => {
+        const s = t.current
+        if (!s || s.off) return
+        const mx = e.touches[0].clientX - s.x
+        const my = e.touches[0].clientY - s.y
+        if (!s.on) {
+          if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) return void (s.off = true)
+          if (Math.abs(mx) > 14) s.on = true
+          else return
+        }
+        setDx(clamp(mx))
+      }}
+      onTouchEnd={() => {
+        const d = dx
+        t.current = null
+        setDx(0)
+        if (d <= -LIMIT) left?.run()
+        else if (d >= LIMIT) right?.run()
+      }}
+      onTouchCancel={() => ((t.current = null), setDx(0))}
+    >
+      {right && dx > 0 && (
+        <div className={`swipe-act right ${dx >= LIMIT ? 'ready' : ''}`}>
+          {right.icon} {right.label}
+        </div>
+      )}
+      {left && dx < 0 && (
+        <div className={`swipe-act left ${dx <= -LIMIT ? 'ready' : ''}`}>
+          {left.label} {left.icon}
+        </div>
+      )}
+      <div className="swipe-body" style={dx ? { transform: `translateX(${dx}px)` } : undefined}>
+        {children}
+      </div>
+    </div>
+  )
+}
