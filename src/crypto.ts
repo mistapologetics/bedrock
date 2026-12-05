@@ -66,6 +66,12 @@ export async function createKeys(password: string) {
   return { keys, master, recovery }
 }
 
+/** Новий пароль для того самого ключа сейфу (код відновлення лишається той самий). */
+export async function rewrapKeys(keys: VaultKeys, master: Uint8Array, password: string): Promise<VaultKeys> {
+  const salt = rnd(16)
+  return { ...keys, salt: b64(salt), iter: ITER, pass: await wrap(master, await kek(password, salt, ITER)) }
+}
+
 /** Відкрити сейф паролем або кодом відновлення. Помилка — якщо не підходить. */
 export async function unlockKeys(keys: VaultKeys, secret: string) {
   try {

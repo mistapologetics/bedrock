@@ -138,11 +138,11 @@ const cache = createStore('bedrock-bible', 'chapters')
 type Verse = { verse: number; text: string }
 
 const clean = (html: string) => {
-  const doc = new DOMParser().parseFromString(html.replace(/<sup>.*?<\/sup>/gi, '').replace(/<br\s*\/?>/gi, ' '), 'text/html')
+  const doc = new DOMParser().parseFromString(html.replace(/<sup>.*?<\/sup>/gi, '').replace(/<S>.*?<\/S>/g, '').replace(/<br\s*\/?>/gi, ' '), 'text/html')
   return (doc.body.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
 
-async function chapter(tr: TranslationId, book: number, ch: number): Promise<Verse[]> {
+async function chapter(tr: string, book: number, ch: number): Promise<Verse[]> {
   const key = `${tr}/${book}/${ch}`
   const hit = await get<Verse[]>(key, cache)
   if (hit) return hit
@@ -154,10 +154,24 @@ async function chapter(tr: TranslationId, book: number, ch: number): Promise<Ver
   return list
 }
 
-export async function verses(tr: TranslationId, r: Ref) {
+export async function verses(tr: string, r: Ref) {
   const all = await chapter(tr, r.book, r.chapter)
   const want = new Set(r.verses)
   const found = all.filter((v) => want.has(v.verse))
   if (!found.length) throw new Error('Таких віршів у розділі немає.')
   return found
 }
+
+/** Скільки розділів у кожній книзі (1–66, як у bolls.life). */
+export const CHAPTERS = [
+  50, 40, 27, 36, 34, 24, 21, 4, 31, 24, 22, 25, 29, 36, 10, 13, 10, 42, 150, 31, 12, 8, 66, 52, 5, 48, 12, 14, 3, 9, 1, 4, 7, 3, 3, 3, 2, 14, 4,
+  28, 16, 24, 21, 28, 16, 16, 13, 6, 6, 4, 4, 5, 3, 6, 4, 3, 1, 13, 5, 5, 3, 5, 1, 1, 1, 22,
+]
+
+/** Ще переклади для порівняння (лише в модулі «Паралелі»). */
+export const EXTRA_TRANSLATIONS = [
+  { id: 'NKJV', name: 'NKJV', full: 'New King James Version' },
+  { id: 'KJV', name: 'KJV', full: 'King James Version' },
+  { id: 'TR', name: 'Грецький (TR)', full: 'Textus Receptus — грецький текст Нового Завіту' },
+  { id: 'WLC', name: 'Гебрейський (WLC)', full: 'Westminster Leningrad Codex — гебрейський текст Старого Завіту' },
+] as const

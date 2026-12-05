@@ -1,8 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { collab, collabServiceCtx } from '@milkdown/plugin-collab'
+import type { LiveRoom } from './live'
 import { Crepe } from '@milkdown/crepe'
 import { editorViewCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core'
-import { callCommand, insert } from '@milkdown/kit/utils'
-import { TextSelection } from '@milkdown/kit/prose/state'
+import { $prose, callCommand, insert } from '@milkdown/kit/utils'
+import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state'
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
+import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import { toggleEmphasisCommand, toggleStrongCommand, turnIntoTextCommand, wrapInBlockquoteCommand, wrapInBulletListCommand, wrapInHeadingCommand } from '@milkdown/kit/preset/commonmark'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
@@ -24,6 +28,30 @@ type Props = {
   onCaretBible?(ref: Ref | null): void
   /** Спільний сейф «лише читання» */
   readOnly?: boolean
+  /** Назви нотаток для підказок після «[[» */
+  names?: string[]
+  /** ![[Файл]] у тексті: що показати (малюнок, фото чи уривок нотатки) */
+  embed?(name: string): Promise<Embed | null>
+  /** спільний сейф: редактор уміє приєднатися до кімнати наживо (сама кімната — в live) */
+  collab?: boolean
+  live?: LiveRoom | null
+}
+
+export type Embed = { url: string; audio?: boolean } | { text: string }
+const EMBED = /!\[\[([^\]\n]+?)\]\]/g
+type Ac = { q: string; x: number; y: number; sel: number; list: string[] }
+
+function suggest(names: string[], q: string) {
+  const n = q.toLowerCase()
+  const starts: string[] = []
+  const has: string[] = []
+  for (const x of names) {
+    const l = x.toLowerCase()
+    if (l.startsWith(n)) starts.push(x)
+    else if (l.includes(n)) has.push(x)
+    if (starts.length >= 8) break
+  }
+  return [...starts, ...has].slice(0, 8)
 }
 
 /** Команди для панелі форматування (на телефоні — над клавіатурою). */
@@ -110,10 +138,14 @@ function linkAtCaret(root: HTMLElement) {
   return null
 }
 
-export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, onCaretBible, readOnly = false }: Props) {
+export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, onCaretBible, readOnly = false, names = [], embed, collab: withCollab = false, live: room = null }: Props) {
   const ref = useRef<HTMLDivElement>(null)
-  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly })
-  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly }
+  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed })
+  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed }
+  const [ac, setAc] = useState<Ac | null>(null)
+  const acRef = useRef<Ac | null>(null)
+  acRef.current = ac
+  const pick = useRef<(name: string) => void>(() => {})
   // модуль увімкнули чи роль змінилась — без перестворення редактора (щоб не загубити незбережене)
   const live = useRef<{ crepe: Crepe; ready: Promise<unknown> } | null>(null)
   useEffect(() => {
@@ -174,6 +206,77 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     })
     // Списки через «-», як в Obsidian
     crepe.editor.config((ctx) => ctx.update(remarkStringifyOptionsCtx, (o) => ({ ...o, bullet: '-' as const })))
+    // ![[Малюнок.excalidraw]] / ![[фото.jpg]] / ![[Нотатка]] — показуємо сам вміст під посиланням
+    const shown = new Map<string, Embed | null | Promise<Embed | null>>()
+    const widget = (name: string) => () => {
+      const box = document.createElement('span')
+      box.className = 'embed'
+      box.contentEditable = 'false'
+      box.title = `Відкрити «${name}»`
+      box.onmousedown = (e) => (e.preventDefault(), cb.current.onOpenLink(name))
+      const fill = (r: Embed | null) => {
+        box.replaceChildren()
+        if (!r) {
+          box.className = 'embed missing'
+          box.textContent = `Не знайдено: ${name}`
+        } else if ('url' in r && r.audio) {
+          // голосовий запис: програвач, натискання не відкриває файл
+          box.className = 'embed audio'
+          box.onmousedown = (e) => e.stopPropagation()
+          const a = document.createElement('audio')
+          a.controls = true
+          a.preload = 'metadata'
+          a.src = r.url
+          box.append(a)
+        } else if ('url' in r) {
+          box.className = 'embed'
+          box.onmousedown = (e) => (e.preventDefault(), cb.current.onOpenLink(name))
+          const img = document.createElement('img')
+          img.src = r.url
+          img.alt = name
+          box.append(img)
+        } else {
+          const b = document.createElement('b')
+          b.textContent = name
+          const t = document.createElement('span')
+          t.textContent = r.text
+          box.className = 'embed note'
+          box.append(b, t)
+        }
+      }
+      const hit = shown.get(name)
+      if (hit !== undefined && !(hit instanceof Promise)) fill(hit)
+      else {
+        box.className = 'embed loading'
+        const p = hit ?? (cb.current.embed?.(name) ?? Promise.resolve(null)).catch(() => null)
+        shown.set(name, p)
+        void p.then((r) => (shown.set(name, r), fill(r)))
+      }
+      return box
+    }
+    const embeds = (doc: PMNode) => {
+      const out: Decoration[] = []
+      doc.descendants((node, pos) => {
+        if (!node.isText || !node.text?.includes('![[')) return
+        for (const m of node.text.matchAll(EMBED)) {
+          const name = linkTarget(m[1])
+          out.push(Decoration.widget(pos + m.index! + m[0].length, widget(name), { key: 'embed:' + name, side: 1 }))
+        }
+      })
+      return DecorationSet.create(doc, out)
+    }
+    const key = new PluginKey<DecorationSet>('bedrock-embeds')
+    crepe.editor.use(
+      $prose(
+        () =>
+          new Plugin<DecorationSet>({
+            key,
+            state: { init: (_, st) => embeds(st.doc), apply: (tr, old) => (tr.docChanged ? embeds(tr.doc) : old) },
+            props: { decorations: (st) => key.getState(st) },
+          }),
+      ),
+    )
+    if (withCollab) crepe.editor.use(collab)
     crepe.on((l) =>
       l.markdownUpdated((_, md, prev) => {
         if (md !== prev) cb.current.onChange(unescapeWiki(md))
@@ -231,6 +334,64 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
       },
       focus: () => view().focus(),
     }
+    // Підказки назв після «[[»
+    const findAc = () => {
+      if (cb.current.readOnly || !cb.current.names.length) return setAc(null)
+      let v
+      try {
+        v = view()
+      } catch {
+        return
+      }
+      const sel = v.state.selection
+      if (!sel.empty || !v.hasFocus()) return setAc(null)
+      const $f = sel.$from
+      const before = $f.parent.textBetween(Math.max(0, $f.parentOffset - 80), $f.parentOffset, undefined, '\ufffc')
+      const m = /\[\[([^\][\n|#]*)$/.exec(before)
+      if (!m) return setAc(null)
+      const list = suggest(cb.current.names, m[1])
+      if (!list.length) return setAc(null)
+      const c = v.coordsAtPos(sel.from)
+      setAc((old) => ({ q: m[1], x: c.left, y: c.bottom, sel: old && old.q === m[1] ? Math.min(old.sel, list.length - 1) : 0, list }))
+    }
+    pick.current = (name: string) => {
+      const v = view()
+      const a = acRef.current
+      if (!a) return
+      const from = v.state.selection.from
+      const $f = v.state.selection.$from
+      const after = $f.parent.textBetween($f.parentOffset, Math.min($f.parent.content.size, $f.parentOffset + 2), undefined, '\ufffc')
+      const closed = after === ']]'
+      const tr = v.state.tr.insertText(closed ? name : name + ']]', from - a.q.length, from)
+      tr.setSelection(TextSelection.create(tr.doc, from - a.q.length + name.length + 2))
+      v.dispatch(tr)
+      v.focus()
+      setAc(null)
+    }
+    const acKeys = (e: KeyboardEvent) => {
+      const a = acRef.current
+      if (!a) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        e.stopPropagation()
+        const d = e.key === 'ArrowDown' ? 1 : -1
+        setAc({ ...a, sel: (a.sel + d + a.list.length) % a.list.length })
+      } else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault()
+        e.stopPropagation()
+        pick.current(a.list[a.sel])
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setAc(null)
+      }
+    }
+    const acLater = () => setTimeout(findAc, 150)
+    root.addEventListener('keydown', acKeys, true)
+    root.addEventListener('keyup', findAc)
+    root.addEventListener('input', findAc)
+    root.addEventListener('focusout', acLater)
+
     let alive = true
     const ready = crepe.create().then(() => (cb.current.readOnly && crepe.setReadonly(true), rehighlight(), alive && cb.current.onReady?.(api)))
     live.current = { crepe, ready }
@@ -263,6 +424,11 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
       alive = false
       cb.current.onReady?.(null)
       root.removeEventListener('mousedown', click, true)
+      root.removeEventListener('keydown', acKeys, true)
+      root.removeEventListener('keyup', findAc)
+      root.removeEventListener('input', findAc)
+      root.removeEventListener('focusout', acLater)
+      for (const r of shown.values()) if (r && !(r instanceof Promise) && 'url' in r && r.url.startsWith('blob:')) URL.revokeObjectURL(r.url)
       root.removeEventListener('mousemove', hover)
       live.current = null
       ready.then(() => crepe.destroy())
@@ -270,5 +436,50 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  return <div className="editor" ref={ref} />
+  // Кімната наживо: приєднуємось, коли редактор готовий; поки приєднуємось — лише перегляд
+  useEffect(() => {
+    const l = live.current
+    if (!l || !room || !withCollab) return
+    let on = true
+    let connected = false
+    void l.ready.then(async () => {
+      if (!on) return
+      l.crepe.setReadonly(true)
+      const mode = await room.join()
+      if (!on) return
+      if (mode)
+        l.crepe.editor.action((ctx) => {
+          const svc = ctx.get(collabServiceCtx).bindDoc(room.doc).setAwareness(room.awareness)
+          if (mode === 'seed') svc.applyTemplate(l.crepe.getMarkdown(), () => true)
+          svc.connect()
+          connected = true
+        })
+      l.crepe.setReadonly(cb.current.readOnly)
+    })
+    return () => {
+      on = false
+      if (connected) {
+        try {
+          l.crepe.editor.action((ctx) => ctx.get(collabServiceCtx).disconnect())
+        } catch {
+          /* редактор уже знищено */
+        }
+      }
+    }
+  }, [room, withCollab])
+
+  return (
+    <>
+      <div className="editor" ref={ref} />
+      {ac && (
+        <ul className="ac" style={{ left: Math.max(8, Math.min(ac.x, innerWidth - 268)), top: ac.y + 6 }} role="listbox" onMouseDown={(e) => e.preventDefault()}>
+          {ac.list.map((n, i) => (
+            <li key={n} role="option" aria-selected={i === ac.sel} className={i === ac.sel ? 'on' : ''} onMouseEnter={() => setAc({ ...ac, sel: i })} onClick={() => pick.current(n)}>
+              {n}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
 }

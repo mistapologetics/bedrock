@@ -1,0 +1,62 @@
+// Модулі Бедрока: що є, як групуються в «Модулях» і чим відкриваються.
+// Модуль вмикається в налаштуваннях сейфу — вимкнений не з'являється ніде.
+import { lazy, type ComponentType, type ReactNode } from 'react'
+import { BookMarked, BookOpenCheck, CalendarRange, Columns3, FileText, Languages, Layers, Mic, MonitorPlay, Repeat } from 'lucide-react'
+import type { TranslationId } from '../bible'
+import type { Vault } from '../vault'
+
+/** Що Бедрок дає модулю. */
+export type ToolCtx = {
+  vault: Vault
+  index: Map<string, string>
+  files: string[]
+  /** нотатка, яку людина зараз читає або читала останньою */
+  note: string | null
+  open(path: string): void
+  read(path: string): Promise<string>
+  /** записати текст (створить папки; оновить відкриту нотатку й синхронізацію) */
+  write(path: string, text: string): Promise<void>
+  /** дописати в кінець нотатки (створить її, якщо нема) */
+  append(path: string, md: string): Promise<void>
+  /** зберегти файл у «Вкладення» — повертає шлях */
+  attach(file: File): Promise<string>
+  say(text: string, open?: string): void
+  bibleTr: TranslationId
+  close(): void
+}
+
+export type ToolDef = {
+  id: string
+  group: 'study' | 'bible' | 'daily' | 'speak'
+  name: string
+  about: string
+  icon: ReactNode
+  /** відкривається з меню «Ще» й команд; без нього — модуль працює всередині Бедрока сам (напр., PDF) */
+  view?: ComponentType<ToolCtx>
+  /** потрібен модуль «Біблійні посилання» для текстів */
+  note?: string
+}
+
+export const GROUPS: { id: ToolDef['group']; name: string }[] = [
+  { id: 'study', name: 'Навчання' },
+  { id: 'bible', name: 'Біблія' },
+  { id: 'daily', name: 'Щодня' },
+  { id: 'speak', name: 'Виступи й записи' },
+]
+
+const icon = (C: typeof Layers) => <C size={18} />
+
+export const TOOLS: ToolDef[] = [
+  { id: 'cards', group: 'study', name: 'Картки', about: 'Рядки «Питання :: Відповідь» у будь-якій нотатці стають картками для повторення — з інтервалами, як в Anki.', icon: icon(Layers), view: lazy(() => import('./Flashcards')) },
+  { id: 'timeline', group: 'study', name: 'Хронологія', about: 'Нотатки з властивістю «дата» або «період» вишиковуються на шкалі часу. Підходить для історії, біографій, подій.', icon: icon(CalendarRange), view: lazy(() => import('./Timeline')) },
+  { id: 'dict', group: 'study', name: 'Словник', about: 'Значення слова в одній картці: англійські слова, грецькі й гебрейські (номери Стронга), українські — посилання на тлумачні словники.', icon: icon(Languages), view: lazy(() => import('./Dictionary')) },
+  { id: 'pdf', group: 'study', name: 'PDF з цитатами', about: 'PDF у сейфі відкривається у читалці: виділіть текст — і він ляже цитатою в нотатку з номером сторінки.', icon: icon(FileText) },
+  { id: 'parallels', group: 'bible', name: 'Паралелі в колонках', about: 'Кілька уривків поруч («Мт 5:3-12; Лк 6:20-23») або один уривок у різних перекладах — і вставити в нотатку.', icon: icon(Columns3), view: lazy(() => import('./Parallels')) },
+  { id: 'plan', group: 'bible', name: 'План читання', about: 'Уся Біблія за рік або Новий Завіт за 90 днів: читання на сьогодні, позначки й серія днів. План — звичайна нотатка зі списком.', icon: icon(BookOpenCheck), view: lazy(() => import('./ReadingPlan')) },
+  { id: 'habits', group: 'daily', name: 'Звички', about: 'Щоденні звички з позначками, серіями й картою за 12 тижнів. Усе зберігається в нотатці «Звички».', icon: icon(Repeat), view: lazy(() => import('./Habits')) },
+  { id: 'voice', group: 'speak', name: 'Голосові нотатки', about: 'Запис голосу у вкладення нотатки. У Chrome, Edge й на Android мовлення ще й одразу стає текстом.', icon: icon(Mic), view: lazy(() => import('./Voice')) },
+  { id: 'prompter', group: 'speak', name: 'Суфлер', about: 'Нотатка на весь екран великим шрифтом із плавною прокруткою й таймером — для проповіді, виступу чи читання вголос.', icon: icon(MonitorPlay), view: lazy(() => import('./Prompter')) },
+]
+
+export const BIBLE_MODULE = { id: 'bible', icon: <BookMarked size={18} /> }
+export const toolById = (id: string) => TOOLS.find((t) => t.id === id)

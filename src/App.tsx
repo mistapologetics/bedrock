@@ -29,40 +29,55 @@ import {
   PinOff,
   Plus,
   Printer,
+  Users,
+  Globe,
   RefreshCw,
   Search as SearchIcon,
   Sun,
   Trash2,
   Undo2,
+  Columns2,
+  LayoutDashboard,
+  FileInput,
+  X,
 } from 'lucide-react'
 import { ATTACH_DIR, cleanTrash, emptySettings, moveHistory, purgeTrash, readSettings, restoreTrash, SETTINGS, snapshot, toTrash, writeSettings, type Settings, type TrashItem } from './data'
-import { fileUrl, forgetUrls, isImage, isPdf, resolveImage, saveAttachment } from './attach'
+import { fileUrl, forgetUrls, isAudio, isImage, isPdf, resolveImage, saveAttachment } from './attach'
 import { findTasks, reminderText, toggleTask, type Task } from './tasks'
 import { exportZip } from './exporter'
 import { EditorBar, HistorySheet, ReminderSheet, TrashSheet } from './Extras'
-import { Graph } from './Graph'
 import { Properties, TableSheet } from './Props'
 import { BibleCard } from './BibleCard'
 import { TRANSLATIONS, type Ref, type TranslationId } from './bible'
-import type { EditorApi } from './NoteEditor'
+import type { EditorApi, Embed } from './NoteEditor'
 import { baseName, canOpenFolders, DEFAULT_IDB, dirName, forgetVault, freeName, IdbVault, join, lastVault, listIdbVaults, newIdbVault, openIdb, pickFolder, rememberVault, reopenFolder, type Entry, type IdbInfo, type Vault } from './vault'
 import { setProp, splitFrontmatter, stringifyFrontmatter, type Prop } from './md'
-import { DRAW_EXT, headings, isDrawing, isNote, linksTo, NOTE_EXT, outgoing, renameLinks, resolve, snippet, stem, tags } from './md'
+import { CANVAS_EXT, DRAW_EXT, headings, isCanvas, isDrawing, isNote, linksTo, NOTE_EXT, outgoing, renameLinks, resolve, snippet, stem, tags } from './md'
 import { fill, STARTER_FOLDERS, TEMPLATES, WELCOME, type Template } from './templates'
 import { forgetLegacyColors, layerOf, legacyColors, mineralOf, mineralStyle, MINERALS, setColors, type Mineral } from './strata'
 import { Logo, NameDialog, Sheet, Strata, THEME_NAMES, useMedia, useTheme, type ThemePref } from './ui'
 import { Navigator, revealInNav } from './Navigator'
-import { NoteEditor } from './NoteEditor'
 import { Home } from './Home'
 import { Search, type Command } from './Search'
 import { CreateSheet, type Kind } from './Create'
-import { captureInvite, dropInvite, loginUrl, type Role } from './sync'
-import { codecFor, loadMaster } from './crypto'
+import { captureInvite, createVault, deleteVault, dropInvite, listVaults, loginUrl, type Role } from './sync'
+import { codecFor, loadMaster, saveMaster, type VaultKeys } from './crypto'
 import { InviteSheet } from './Share'
+import { PublishSheet, PushToggle, PUBLISHED_PROP } from './Publish'
+import { pushEnabled, reminderKey, uploadReminders } from './cloud'
+import type { LiveRoom } from './live'
+import { GROUPS, TOOLS, toolById, type ToolCtx } from './tools/registry'
 import { captureToken, SIGNED_OUT, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
 import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
 
 const DrawingView = lazy(() => import('./DrawingView'))
+// Редактор (з CodeMirror і формулами) важкий — вантажимо окремо, щоб огляд відкривався одразу
+const loadEditor = () => import('./NoteEditor')
+const NoteEditor = lazy(() => loadEditor().then((m) => ({ default: m.NoteEditor })))
+const Pane = lazy(() => import('./Pane').then((m) => ({ default: m.Pane })))
+const CanvasView = lazy(() => import('./CanvasView'))
+const PdfReader = lazy(() => import('./tools/PdfReader'))
+const Graph = lazy(() => import('./Graph').then((m) => ({ default: m.Graph })))
 
 type Panel =
   | { type: 'nav' }
@@ -80,6 +95,9 @@ type Panel =
   | { type: 'graph' }
   | { type: 'table'; dir: string }
   | { type: 'modules' }
+  | { type: 'import' }
+  | { type: 'publish'; path: string }
+  | { type: 'tool'; id: string }
 
 const flatFiles = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? flatFiles(e.children ?? []) : [e.path]))
 const flatDirs = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? [e.path, ...flatDirs(e.children ?? [])] : []))
@@ -103,11 +121,25 @@ export default function App() {
   const [current, setCurrent] = useState<string | null>(null)
   const [content, setContent] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
+  const [room, setRoom] = useState<LiveRoom | null>(null)
+  const roomRef = useRef<LiveRoom | null>(null)
+  roomRef.current = room
+  const [peers, setPeers] = useState(0)
+  const [shared, setShared] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [status, setStatus] = useState<'saved' | 'saving' | 'error'>('saved')
   const [recent, setRecent] = useState<string[]>([])
   const [pinned, setPinned] = useStored('bedrock.pin', false)
   const [focus, setFocus] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => void loadEditor(), 1200)
+    return () => clearTimeout(t)
+  }, [])
+  // вкладки (відкриті файли) і друга нотатка поруч — лише на широкому екрані
+  const [tabs, setTabs] = useState<string[]>([])
+  const [split, setSplit] = useState<string | null>(null)
+  const [splitRev, setSplitRev] = useState(0)
+  const [importing, setImporting] = useState(false)
   const [typing, setTyping] = useState(false)
   const [caretLink, setCaretLink] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; open?: string; action?: { label: string; run(): void } } | null>(null)
@@ -150,8 +182,8 @@ export default function App() {
   const syncAgain = useRef(false)
   const syncTimer = useRef(0)
   const runSync = useRef<() => Promise<void>>(async () => {})
-  const live = useRef({ vault, link, current })
-  live.current = { vault, link, current }
+  const live = useRef({ vault, link, current, split })
+  live.current = { vault, link, current, split }
   const syncSoon = (ms = 3000) => {
     clearTimeout(syncTimer.current)
     syncTimer.current = window.setTimeout(() => void runSync.current(), ms)
@@ -245,6 +277,8 @@ export default function App() {
     setTree(t)
     setIndex(idx)
     setRecent((JSON.parse(localStorage.getItem(recentKey(v)) ?? '[]') as string[]).filter((f) => all.includes(f)))
+    setTabs((old) => (old.length ? old : (JSON.parse(localStorage.getItem(`bedrock.tabs:${v.name}`) ?? '[]') as string[])).filter((f) => all.includes(f)))
+    setSplit((s) => (s && all.includes(s) ? s : null))
     return t
   }
 
@@ -292,6 +326,7 @@ export default function App() {
 
   const bibleOn = settings.modules.includes('bible')
   const bibleTr = (TRANSLATIONS.some((t) => t.id === settings.bible) ? settings.bible : 'UBIO') as TranslationId
+  const modOn = (id: string) => settings.modules.includes(id)
   const toggleModule = (id: string) => void saveSettings({ ...settings, modules: settings.modules.includes(id) ? settings.modules.filter((m) => m !== id) : [...settings.modules, id] })
   const isPinned = (path: string) => settings.pinned.includes(path)
   const togglePin = (path: string) => {
@@ -345,6 +380,7 @@ export default function App() {
       setSync('idle')
       setSyncErr(null)
       if (report.pulled.includes(SETTINGS)) await loadSettings(v)
+      if (live.current.split && report.pulled.includes(live.current.split)) setSplitRev((x) => x + 1)
       if (report.pulled.length || report.conflicts.length) {
         forgetUrls()
         await load(v)
@@ -352,9 +388,12 @@ export default function App() {
         if (cur && report.pulled.includes(cur) && !pending.current) {
           const text = await v.read(cur).catch(() => null)
           if (text === null) setCurrent(null)
+          // нотатку зараз правлять наживо — текст у редакторі вже свіжий, не перезапускаємо його
+          else if (roomRef.current?.active) setContent(text)
           else (setContent(text), setVersion((x) => x + 1))
         }
       }
+      if (report.merged.length && !report.conflicts.length) say(report.merged.length === 1 ? 'Зміни з іншого пристрою злито з вашими' : `Зміни з іншого пристрою злито з вашими (${report.merged.length})`)
       if (report.conflicts.length) say(`Нотатку змінили на двох пристроях — збережено обидві версії (${report.conflicts.length})`, report.conflicts[0])
     } catch (e) {
       const err = e instanceof SyncError ? e : new SyncError('server', (e as Error).message)
@@ -425,6 +464,22 @@ export default function App() {
     setLink(l)
   }
 
+  // Зашифрувати вже під'єднаний сейф: новий зашифрований сейф у хмарі, все туди, а старий — геть із сервера
+  async function encryptLinked(keys: VaultKeys, master: Uint8Array) {
+    if (!vault || !link) return
+    const old = link.vaultId
+    const cv = await createVault(link.vaultName, keys)
+    await saveMaster(cv.id, master)
+    await linkCloud(cv)
+    live.current = { ...live.current, link: { vaultId: cv.id, vaultName: cv.name, lastRev: 0, synced: {}, role: 'owner', encrypted: true } }
+    await runSync.current()
+    const after = await getLink(vault.name)
+    if (after?.vaultId === cv.id && after.lastSync) {
+      await deleteVault(old).catch(() => {})
+      say('Сейф зашифровано. На інших пристроях під’єднайте його заново й введіть пароль.')
+    } else say('Не вдалося перенести нотатки — незашифрований сейф у хмарі лишився. Спробуйте ще раз.')
+  }
+
   async function setRole(role: Role) {
     if (!vault || !link || link.role === role) return
     const next = { ...link, role }
@@ -472,7 +527,7 @@ export default function App() {
   async function openFile(path: string, v = vault) {
     if (!v) return
     await flush()
-    const binary = isImage(path) || isPdf(path)
+    const binary = isImage(path) || isPdf(path) || isAudio(path)
     const text = binary ? '' : await v.read(path).catch(() => '')
     if (binary) setFileView(await fileUrl(v, path).catch(() => null))
     else if (isNote(path)) void snapshot(v.name, path, text, true).catch(() => {})
@@ -482,11 +537,52 @@ export default function App() {
     setPanel(null)
     revealInNav(path)
     localStorage.setItem(`bedrock.last:${v.name}`, path)
+    if (path === split) setSplit(current && isNote(current) ? current : null)
+    setTabs((t) => {
+      if (t.includes(path)) return t
+      const at = current ? t.indexOf(current) : -1
+      let next = at < 0 ? [...t, path] : [...t.slice(0, at + 1), path, ...t.slice(at + 1)]
+      while (next.length > 10) next = next.filter((x, i) => i !== next.findIndex((y) => y !== path && y !== current))
+      localStorage.setItem(`bedrock.tabs:${v.name}`, JSON.stringify(next))
+      return next
+    })
     setRecent((r) => {
       const next = [path, ...r.filter((x) => x !== path)].slice(0, 20)
       localStorage.setItem(recentKey(v), JSON.stringify(next))
       return next
     })
+  }
+
+  function closeTab(path: string) {
+    if (!vault) return
+    const i = tabs.indexOf(path)
+    const next = tabs.filter((t) => t !== path)
+    setTabs(next)
+    localStorage.setItem(`bedrock.tabs:${vault.name}`, JSON.stringify(next))
+    if (path === current) {
+      const neighbour = next[Math.min(i, next.length - 1)]
+      if (neighbour) void openFile(neighbour)
+      else void goHome()
+    }
+  }
+
+  // Відкрити нотатку в другій половині екрана (на вузькому — просто відкрити)
+  function openBeside(path: string) {
+    setPanel(null)
+    if (!wide || !isNote(path)) return void openFile(path)
+    if (path === current) {
+      const other = recent.find((r) => r !== current && isNote(r) && files.includes(r))
+      if (!other) return say('Відкрийте ще одну нотатку, щоб показати їх поруч')
+      return setSplit(other)
+    }
+    setSplit(path)
+  }
+  const saveBeside = async (path: string, text: string) => {
+    if (!vault) return
+    await vault.write(path, text)
+    setIndex((m) => new Map(m).set(path, text))
+    void snapshot(vault.name, path, text).catch(() => {})
+    syncSoon()
   }
 
   async function goHome() {
@@ -509,6 +605,13 @@ export default function App() {
   async function create(kind: Kind, dir: string, name: string, t: Template) {
     if (!vault) return
     if (kind === 'note') return createNote(dir, name, t)
+    if (kind === 'canvas') {
+      const path = await freeName(vault, dir, name, CANVAS_EXT)
+      await vault.write(path, JSON.stringify({ nodes: [], edges: [] }, null, '	'))
+      await load(vault)
+      await openFile(path)
+      return syncSoon()
+    }
     if (kind === 'drawing') {
       const path = await freeName(vault, dir, name, DRAW_EXT)
       await vault.write(path, JSON.stringify({ type: 'excalidraw', version: 2, source: 'bedrock', elements: [], appState: {}, files: {} }))
@@ -569,6 +672,8 @@ export default function App() {
       const { [from]: c, ...rest } = settings.colors
       await saveSettings({ ...settings, pinned: settings.pinned.map(moved), colors: { ...rest, [to]: c } })
     }
+    setTabs((t) => t.map(moved))
+    setSplit((s) => s && moved(s))
     forgetUrls()
     await load(vault)
     if (current && (current === from || current.startsWith(from + '/'))) await openFile(to + current.slice(from.length))
@@ -577,7 +682,7 @@ export default function App() {
 
   function rename(path: string) {
     const isFile = files.includes(path)
-    const ext = isFile ? (isDrawing(path) ? DRAW_EXT : isNote(path) ? NOTE_EXT : '') : ''
+    const ext = isFile ? (isDrawing(path) ? DRAW_EXT : isCanvas(path) ? CANVAS_EXT : isNote(path) ? NOTE_EXT : '') : ''
     setPanel({ type: 'name', title: 'Нова назва', value: isFile ? stem(path) : baseName(path), onSubmit: (name) => move(path, join(dirName(path), name + ext)) })
   }
 
@@ -619,6 +724,31 @@ export default function App() {
   }
 
   // ---------- Фото, завдання, нагадування, вивантаження ----------
+
+  // Записати текстовий файл від модуля: створить папки, оновить відкриту нотатку, огляд і синхронізацію
+  async function writeText(path: string, text: string) {
+    if (!vault) return
+    if (path === current) await flush()
+    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    if (dir) await vault.mkdir(dir)
+    const fresh = !(await vault.exists(path))
+    if (!fresh && isNote(path)) await snapshot(vault.name, path, await vault.read(path).catch(() => ''), false).catch(() => {})
+    await vault.write(path, text)
+    setIndex((m) => new Map(m).set(path, text))
+    if (fresh) await load(vault)
+    if (path === current) (setContent(text), setVersion((x) => x + 1))
+    syncSoon()
+  }
+  async function appendText(path: string, md: string) {
+    if (!vault) return
+    if (path === current) await flush()
+    const old = await vault.read(path).catch(() => '')
+    await writeText(path, old.replace(/\s*$/, '') + (old.trim() ? '\n' : '') + md.replace(/^\n+/, '\n'))
+  }
+  const quoteTo = async (path: string, md: string) => {
+    await appendText(path, md)
+    say(`Цитату додано в «${stem(path)}»`, path)
+  }
 
   async function attach(file: File) {
     if (!vault) throw new Error('Сейф не відкрито')
@@ -750,6 +880,53 @@ export default function App() {
   const backlinks = useMemo(() => (current ? [...index].filter(([p, t]) => p !== current && linksTo(t, stem(current))).map(([p]) => p) : []), [index, current])
 
   const tasks = useMemo(() => findTasks(index), [index])
+  // для підказок після «[[»: назви нотаток (без .md) і повні назви інших файлів
+  const linkNames = useMemo(() => [...new Set(files.map((f) => (isNote(f) ? stem(f) : baseName(f))))].sort((a, b) => a.localeCompare(b, 'uk')), [files])
+  // Модулі: що їм доступно з Бедрока
+  const lastNote = current && isNote(current) ? current : (recent.find((r) => isNote(r) && files.includes(r)) ?? null)
+  const toolDef = panel?.type === 'tool' ? toolById(panel.id) : undefined
+  const toolView = toolDef?.view
+  const toolCtx: ToolCtx | null = vault
+    ? {
+        vault,
+        index,
+        files,
+        note: lastNote,
+        open: (path) => (setPanel(null), void openFile(path)),
+        read: (path) => (path === current ? flush().then(() => vault.read(path)) : vault.read(path)),
+        write: writeText,
+        append: appendText,
+        attach,
+        say,
+        bibleTr,
+        close,
+      }
+    : null
+
+  const embedOf = async (name: string): Promise<Embed | null> => {
+    if (!vault) return null
+    const path = resolve(name, files)
+    if (!path) return null
+    if (isImage(path)) return { url: await fileUrl(vault, path) }
+    if (isAudio(path)) return { url: await fileUrl(vault, path), audio: true }
+    if (isDrawing(path)) {
+      const { drawingSvg } = await import('./drawingSvg')
+      const json = await vault.read(path)
+      if (!/"elements"\s*:\s*\[\s*\{/.test(json)) return { text: 'Порожній малюнок — натисніть, щоб малювати' }
+      return { url: await drawingSvg(json, theme.dark) }
+    }
+    if (isNote(path)) {
+      const body = splitFrontmatter(index.get(path) ?? (await vault.read(path)))
+        .body.replace(/^#{1,6}\s+/gm, '')
+        .replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, '')
+        .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a: string, b?: string) => b ?? a)
+        .replace(/(\*\*|__|`|~~)/g, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+      return { text: body.length > 400 ? body.slice(0, 400) + '…' : body || '(порожня нотатка)' }
+    }
+    return { text: baseName(path) }
+  }
   const propKeys = useMemo(() => {
     const c = new Map<string, number>()
     for (const t of index.values()) if (t.startsWith('---')) for (const p of splitFrontmatter(t).props) c.set(p.key, (c.get(p.key) ?? 0) + 1)
@@ -778,7 +955,7 @@ export default function App() {
       const done = new Set<string>(JSON.parse(localStorage.getItem(KEY) ?? '[]'))
       const now = Date.now()
       for (const t of tasks) {
-        const id = `${vault.name}|${t.path}|${t.text}|${t.date} ${t.time}`
+        const id = reminderKey(vault.name, t)
         if (t.done || !t.time || t.due > now || now - t.due > 6 * 3600_000 || done.has(id)) continue
         done.add(id)
         const body = `${t.time} · ${stem(t.path)}`
@@ -793,6 +970,54 @@ export default function App() {
     const timer = setInterval(check, 30_000)
     return () => clearInterval(timer)
   }, [vault, tasks])
+
+  // Нагадування — на сервер, щоб сповіщення приходили й тоді, коли Бедрок закрито (якщо їх увімкнено)
+  const [pushOn, setPushOn] = useState(pushEnabled)
+  const sentReminders = useRef('')
+  useEffect(() => {
+    if (!vault || !link || !token || !pushOn || link.role === 'read') return
+    const timer = window.setTimeout(() => {
+      const sig = link.vaultId + JSON.stringify(tasks.filter((t) => !t.done && t.time && t.due > Date.now()).map((t) => [t.path, t.text, t.due]))
+      if (sig === sentReminders.current) return
+      uploadReminders(link.vaultId, vault.name, tasks, !!link.encrypted)
+        .then(() => (sentReminders.current = sig))
+        .catch(() => {})
+    }, 3000)
+    return () => clearTimeout(timer)
+  }, [vault, link, token, pushOn, tasks])
+
+  // Спільний сейф? (тоді нотатки можна правити разом наживо)
+  useEffect(() => {
+    if (!link || !token || link.encrypted) return setShared(false)
+    if (link.role && link.role !== 'owner') return setShared(true)
+    let on = true
+    listVaults()
+      .then((vs) => on && setShared((vs.find((v) => v.id === link.vaultId)?.members ?? 0) > 0))
+      .catch(() => {})
+    return () => {
+      on = false
+    }
+  }, [link?.vaultId, link?.role, link?.encrypted, token, panel?.type === 'sync']) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Кімната наживо для відкритої нотатки
+  useEffect(() => {
+    if (!shared || !link || !current || !isNote(current) || !account) return
+    let r: LiveRoom | null = null
+    let on = true
+    void import('./live').then(({ LiveRoom }) => {
+      if (!on) return
+      r = new LiveRoom(link.vaultId, current, { name: account.name })
+      r.onPeers = setPeers
+      r.onLost = () => setVersion((x) => x + 1)
+      setRoom(r)
+    })
+    return () => {
+      on = false
+      r?.stop()
+      setRoom(null)
+      setPeers(0)
+    }
+  }, [shared, link?.vaultId, current, version, account?.name]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Натиснули на сповіщення — відкриваємо нотатку
   useEffect(() => {
@@ -816,6 +1041,7 @@ export default function App() {
 
   const commands: Command[] = [
     { id: 'new', label: 'Створити нотатку', icon: <FilePlus size={17} />, keys: 'Alt N', run: () => newHere() },
+    { id: 'canvas', label: 'Нова дошка (картки й стрілки)', icon: <LayoutDashboard size={17} />, run: () => newHere(here, undefined, 'canvas') },
     { id: 'draw', label: 'Новий малюнок', icon: <PenTool size={17} />, run: () => newHere(here, undefined, 'drawing') },
     { id: 'folder', label: 'Нова папка або пласт', icon: <Layers size={17} />, run: () => newHere(here, undefined, 'folder') },
     { id: 'home', label: 'Огляд сейфу', icon: <House size={17} />, run: goHome },
@@ -826,11 +1052,15 @@ export default function App() {
     ...(syncState !== 'off' ? [{ id: 'sync-now', label: 'Синхронізувати зараз', icon: <RefreshCw size={17} />, run: () => void runSync.current() }] : []),
     ...(current && isNote(current) && editor ? [{ id: 'remind', label: 'Додати нагадування', icon: <Bell size={17} />, run: () => setPanel({ type: 'remind' }) }] : []),
     ...(current && isNote(current) ? [{ id: 'history', label: 'Історія версій', icon: <History size={17} />, run: () => setPanel({ type: 'history', path: current }) }] : []),
+    ...(current && isNote(current) ? [{ id: 'publish', label: 'Опублікувати як сторінку', icon: <Globe size={17} />, run: () => setPanel({ type: 'publish', path: current }) }] : []),
     ...(current && isNote(current) ? [{ id: 'print', label: 'Друк або PDF', icon: <Printer size={17} />, run: () => printNote(current) }] : []),
     { id: 'table', label: here ? `Таблиця папки «${baseName(here)}»` : 'Таблиця всіх нотаток', icon: <Table2 size={17} />, run: () => setPanel({ type: 'table', dir: here }) },
+    ...(wide ? [{ id: 'split', label: split ? 'Закрити нотатку поруч' : 'Розділити екран: дві нотатки поруч', icon: <Columns2 size={17} />, run: () => (split ? setSplit(null) : current ? openBeside(current) : say('Спершу відкрийте нотатку')) }] : []),
     { id: 'graph', label: 'Граф зв’язків', icon: <Waypoints size={17} />, run: () => setPanel({ type: 'graph' }) },
     { id: 'modules', label: 'Модулі', icon: <Puzzle size={17} />, run: () => setPanel({ type: 'modules' }) },
+    ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
+    { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
     { id: 'zip', label: 'Завантажити весь сейф (.zip)', icon: <Archive size={17} />, run: downloadZip },
     { id: 'refresh', label: 'Перечитати файли', icon: <RefreshCw size={17} />, run: refresh },
     { id: 'close', label: 'Закрити сейф', icon: <LogOut size={17} />, run: closeVault },
@@ -976,7 +1206,32 @@ export default function App() {
               <span>{vault.name}</span>
             </button>
           )}
+          {wide && !focus && tabs.length > 1 && (
+            <nav className="tabs" aria-label="Відкриті файли">
+              {tabs.map((t) => (
+                <span key={t} className={`tab ${t === current ? 'on' : ''} ${t === split ? 'beside' : ''}`} style={mineralStyle(mineralOf(t))}>
+                  <button className="tab-name" title={t} onClick={(e) => (e.ctrlKey || e.metaKey ? openBeside(t) : openFile(t))} onAuxClick={(e) => e.button === 1 && closeTab(t)}>
+                    <i />
+                    {stem(t)}
+                  </button>
+                  {isNote(t) && t !== current && t !== split && (
+                    <button className="tab-x" title="Відкрити поруч" onClick={() => openBeside(t)}>
+                      <Columns2 size={12} />
+                    </button>
+                  )}
+                  <button className="tab-x" title="Закрити вкладку" onClick={() => closeTab(t)}>
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+            </nav>
+          )}
           <span className="grow" />
+          {peers > 0 && (
+            <span className="live-peers" title="Цю нотатку зараз правлять разом із вами">
+              <Users size={14} /> {peers + 1}
+            </span>
+          )}
           {current && <span className={`save ${status}`} title={status === 'saved' ? 'Збережено' : status === 'saving' ? 'Зберігаю…' : 'Помилка збереження!'} />}
           {!current && (
             <button className={`cloud ${syncState}`} title={STATUS_TEXT[syncState]} onClick={() => setPanel({ type: 'sync' })}>
@@ -998,7 +1253,13 @@ export default function App() {
         </header>
 
         {current && content !== null ? (
-          isDrawing(current) ? (
+          isCanvas(current) ? (
+            <div className="drawing">
+              <Suspense fallback={<div className="empty-state">Завантажуємо дошку…</div>}>
+                <CanvasView key={current + version} initial={content} files={files} index={index} onChange={change} onOpen={openFile} />
+              </Suspense>
+            </div>
+          ) : isDrawing(current) ? (
             <div className="drawing">
               <Suspense fallback={<div className="empty-state">Завантажуємо полотно…</div>}>
                 <DrawingView key={current + version} initial={content} dark={theme.dark} onChange={change} />
@@ -1023,6 +1284,7 @@ export default function App() {
               <fieldset className="props-box" disabled={readOnly}>
                 <Properties props={props} onChange={propsChange} suggest={propKeys} />
               </fieldset>
+              <Suspense fallback={<div className="editor-wait" aria-label="Завантажую редактор" />}>
               <NoteEditor
                 key={current + version}
                 initial={parsed?.body ?? content}
@@ -1035,7 +1297,12 @@ export default function App() {
                 bible={bibleOn}
                 onCaretBible={setCaretRef}
                 readOnly={readOnly}
+                names={linkNames}
+                embed={embedOf}
+                collab={shared}
+                live={room}
               />
+              </Suspense>
               {(backlinks.length > 0 || outLinks.length > 0) && (
                 <footer className="doc-links">
                   {backlinks.length > 0 && (
@@ -1074,6 +1341,15 @@ export default function App() {
               <img src={fileView} alt={baseName(current)} />
               <p className="faint small">{baseName(current)}</p>
             </div>
+          ) : fileView && isAudio(current) ? (
+            <div className="file-view">
+              <audio src={fileView} controls />
+              <p className="faint small">{baseName(current)}</p>
+            </div>
+          ) : fileView && isPdf(current) && modOn('pdf') ? (
+            <Suspense fallback={<div className="editor-wait" />}>
+              <PdfReader url={fileView} path={current} files={files} current={lastNote} onQuote={quoteTo} />
+            </Suspense>
           ) : fileView && isPdf(current) ? (
             <div className="file-view pdf">
               <iframe src={fileView} title={baseName(current)} />
@@ -1104,7 +1380,29 @@ export default function App() {
         )}
       </main>
 
-      {wide && current && isNote(current) && outline.length > 1 && !focus && (
+      {wide && split && !focus && vault && (
+        <Suspense fallback={null}>
+        <Pane
+          vault={vault}
+          path={split}
+          rev={splitRev}
+          names={linkNames}
+          embed={embedOf}
+          bible={bibleOn}
+          readOnly={readOnly}
+          resolveUrl={(url) => resolveImage(vault, url, split)}
+          onOpenLink={openLink}
+          onSave={saveBeside}
+          onSwap={() => {
+            const other = current
+            void openFile(split).then(() => setSplit(other && isNote(other) ? other : null))
+          }}
+          onClose={() => setSplit(null)}
+        />
+        </Suspense>
+      )}
+
+      {wide && !split && current && isNote(current) && outline.length > 1 && !focus && (
         <nav className="minimap" aria-label="Зміст">
           {outline.map((h, i) => (
             <button key={i} className={`h${h.level}`} onClick={() => jumpTo(i)}>
@@ -1200,6 +1498,11 @@ export default function App() {
                 <ArrowUpRight size={18} /> Відкрити
               </button>
             )}
+            {wide && !itemPanel.isDir && isNote(itemPanel.path) && itemPanel.path !== split && (
+              <button onClick={() => openBeside(itemPanel.path)}>
+                <Columns2 size={18} /> {itemPanel.path === current ? 'Показати поруч іншу нотатку' : 'Відкрити поруч'}
+              </button>
+            )}
             {itemPanel.isDir && (
               <button onClick={() => newHere(itemPanel.path)}>
                 <FilePlus size={18} /> Створити тут
@@ -1224,6 +1527,11 @@ export default function App() {
             {!itemPanel.isDir && isNote(itemPanel.path) && (
               <button onClick={() => setPanel({ type: 'history', path: itemPanel.path })}>
                 <History size={18} /> Історія версій
+              </button>
+            )}
+            {!itemPanel.isDir && isNote(itemPanel.path) && (
+              <button onClick={() => setPanel({ type: 'publish', path: itemPanel.path })}>
+                <Globe size={18} /> Опублікувати
               </button>
             )}
             {!itemPanel.isDir && isNote(itemPanel.path) && (
@@ -1288,6 +1596,11 @@ export default function App() {
             <button onClick={() => setPanel({ type: 'graph' })}>
               <Waypoints size={18} /> Граф зв’язків
             </button>
+            {TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => (
+              <button key={t.id} onClick={() => setPanel({ type: 'tool', id: t.id })}>
+                {t.icon} {t.name}
+              </button>
+            ))}
             <button onClick={() => setPanel({ type: 'modules' })}>
               <Puzzle size={18} />
               <span className="grow">Модулі</span>
@@ -1295,6 +1608,9 @@ export default function App() {
             </button>
             <button onClick={() => setPanel({ type: 'trash' })}>
               <Trash2 size={18} /> Кошик
+            </button>
+            <button onClick={() => setPanel({ type: 'import' })}>
+              <FileInput size={18} /> Імпорт з Notion, Google Keep, Obsidian…
             </button>
             <button onClick={() => (close(), downloadZip())}>
               <Archive size={18} /> Завантажити весь сейф (.zip)
@@ -1316,39 +1632,135 @@ export default function App() {
         <Sheet onClose={close} title="Модулі">
           <div className="sheet-body modules">
             <p className="hint">Додаткові можливості для окремих задач. Вмикайте лише потрібне — решта Бедрока від цього не зміниться. Вибір однаковий на всіх ваших пристроях.</p>
-            <div className={`module ${bibleOn ? 'on' : ''}`}>
-              <div className="module-head">
-                <span>
-                  <b>Біблійні посилання</b>
-                  <small>Пишіть «Ів 3:16» чи «Дан 7:25-27» — посилання підсвітиться, а коли курсор у ньому, видно текст віршів. Його можна вставити цитатою.</small>
-                </span>
-                <button className={`switch ${bibleOn ? 'on' : ''}`} role="switch" aria-checked={bibleOn} aria-label="Біблійні посилання" onClick={() => toggleModule('bible')}>
-                  <i />
-                </button>
-              </div>
-              {bibleOn && (
-                <>
-                  <div className="seg">
-                    {TRANSLATIONS.map((t) => (
-                      <button key={t.id} className={bibleTr === t.id ? 'on' : ''} title={t.full} onClick={() => void saveSettings({ ...settings, bible: t.id })}>
-                        {t.name}
+            {GROUPS.map((g) => (
+              <section key={g.id} className="module-group">
+                <h4>{g.name}</h4>
+                {g.id === 'bible' && (
+                  <div className={`module ${bibleOn ? 'on' : ''}`}>
+                    <div className="module-head">
+                      <span>
+                        <b>Біблійні посилання</b>
+                        <small>Пишіть «Ів 3:16» чи «Дан 7:25-27» — посилання підсвітиться, а коли курсор у ньому, видно текст віршів. Його можна вставити цитатою.</small>
+                      </span>
+                      <button className={`switch ${bibleOn ? 'on' : ''}`} role="switch" aria-checked={bibleOn} aria-label="Біблійні посилання" onClick={() => toggleModule('bible')}>
+                        <i />
                       </button>
-                    ))}
+                    </div>
+                    {bibleOn && (
+                      <>
+                        <div className="seg">
+                          {TRANSLATIONS.map((t) => (
+                            <button key={t.id} className={bibleTr === t.id ? 'on' : ''} title={t.full} onClick={() => void saveSettings({ ...settings, bible: t.id })}>
+                              {t.name}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="hint small">Тексти перекладів надає bolls.life: завантажуються лише розділи, які ви відкриваєте, і зберігаються на пристрої — потім працюють без інтернету.</p>
+                      </>
+                    )}
                   </div>
-                  <p className="hint small">Тексти перекладів надає bolls.life: завантажуються лише розділи, які ви відкриваєте, і зберігаються на пристрої — потім працюють без інтернету.</p>
-                </>
-              )}
-            </div>
+                )}
+                {TOOLS.filter((t) => t.group === g.id).map((t) => (
+                  <div key={t.id} className={`module ${modOn(t.id) ? 'on' : ''}`}>
+                    <div className="module-head">
+                      <i className="module-icon">{t.icon}</i>
+                      <span>
+                        <b>{t.name}</b>
+                        <small>{t.about}</small>
+                      </span>
+                      <button className={`switch ${modOn(t.id) ? 'on' : ''}`} role="switch" aria-checked={modOn(t.id)} aria-label={t.name} onClick={() => toggleModule(t.id)}>
+                        <i />
+                      </button>
+                    </div>
+                    {modOn(t.id) && t.view && (
+                      <button className="btn ghost module-open" onClick={() => setPanel({ type: 'tool', id: t.id })}>
+                        Відкрити
+                      </button>
+                    )}
+                    {modOn(t.id) && t.id === 'pdf' && <p className="hint small">Відкрийте будь-який PDF у сейфі — він покажеться в читалці з цитатами.</p>}
+                  </div>
+                ))}
+              </section>
+            ))}
+          </div>
+        </Sheet>
+      )}
+      {panel?.type === 'tool' && vault && toolView && (
+        <Sheet onClose={close} title={toolDef?.name} wide className="tool-sheet">
+          <div className="sheet-body">
+            <Suspense fallback={<div className="editor-wait" />}>{(() => { const V = toolView; return <V {...toolCtx!} /> })()}</Suspense>
+          </div>
+        </Sheet>
+      )}
+      {panel?.type === 'import' && (
+        <Sheet onClose={close} title="Імпорт нотаток">
+          <div className="sheet-body import">
+            <p className="hint">Виберіть архів або файли — Бедрок сам розпізнає, звідки вони. Усе потрапить в окрему папку, ваші нотатки не зміняться.</p>
+            <ul className="import-how">
+              <li>
+                <b>Notion</b> — Settings → Export all workspace content → формат <i>Markdown & CSV</i>. Виберіть отриманий .zip.
+              </li>
+              <li>
+                <b>Google Keep</b> — takeout.google.com → лише «Keep» → завантажте .zip.
+              </li>
+              <li>
+                <b>Obsidian, Bear, Joplin, інші</b> — .zip з .md-файлами або кілька .md/.txt. (Папку Obsidian можна й просто відкрити як сейф.)
+              </li>
+            </ul>
+            <label className={`btn primary big wide ${importing ? 'disabled' : ''}`}>
+              <FileInput size={18} /> {importing ? 'Імпортую…' : 'Вибрати .zip або файли'}
+              <input
+                type="file"
+                hidden
+                multiple
+                disabled={importing}
+                accept=".zip,.md,.txt,.markdown,application/zip"
+                onChange={async (e) => {
+                  const picked = [...(e.target.files ?? [])]
+                  e.target.value = ''
+                  if (!picked.length || !vault) return
+                  setImporting(true)
+                  try {
+                    const { importFiles } = await import('./importer')
+                    const r = await importFiles(vault, picked)
+                    await load(vault)
+                    close()
+                    revealInNav(r.folder + '/x')
+                    say(`Імпортовано в «${r.folder}»: нотаток — ${r.notes}${r.other ? `, інших файлів — ${r.other}` : ''}${r.skipped ? `, пропущено — ${r.skipped}` : ''}`)
+                    syncSoon()
+                  } catch (x) {
+                    say('Не вдалося прочитати файли: ' + (x as Error).message)
+                  } finally {
+                    setImporting(false)
+                  }
+                }}
+              />
+            </label>
           </div>
         </Sheet>
       )}
       {panel?.type === 'table' && <TableSheet dir={panel.dir} index={index} onOpen={openFile} onSet={setPropIn} onClose={close} />}
-      {panel?.type === 'graph' && <Graph index={index} files={files} current={current && isNote(current) ? current : null} onOpen={openFile} onClose={close} />}
+      {panel?.type === 'graph' && (
+        <Suspense fallback={null}>
+          <Graph index={index} files={files} current={current && isNote(current) ? current : null} onOpen={openFile} onClose={close} />
+        </Suspense>
+      )}
       {panel?.type === 'trash' && <TrashSheet vault={vault} onRestore={restore} onPurge={(ids) => purgeTrash(vault, ids)} onClose={close} />}
       {panel?.type === 'history' && (
         <HistorySheet vaultName={vault.name} path={panel.path} current={index.get(panel.path) ?? ''} onRestore={(text) => restoreVersion(panel.path, text)} onClose={close} />
       )}
-      {panel?.type === 'remind' && <ReminderSheet onAdd={addReminder} onClose={close} />}
+      {panel?.type === 'remind' && <ReminderSheet onAdd={addReminder} onClose={close} extra={<PushToggle available={!!link && !!token} onChange={setPushOn} />} />}
+      {panel?.type === 'publish' && vault && (
+        <PublishSheet
+          path={panel.path}
+          read={async () => (panel.path === current && (await flush()), vault.read(panel.path))}
+          signedIn={!!token}
+          encrypted={!!link?.encrypted}
+          onSignIn={() => (location.href = loginUrl())}
+          onUrl={(url) => setPropIn(panel.path, PUBLISHED_PROP, url)}
+          onClose={close}
+        />
+      )}
       {panel?.type === 'sync' && (
         <SyncPanel
           localName={vault.name}
@@ -1365,6 +1777,7 @@ export default function App() {
           hasKey={hasKey}
           onUnlocked={() => (setHasKey(true), setSync('idle'), void runSync.current())}
           onRole={setRole}
+          onEncrypt={encryptLinked}
         />
       )}
     </div>

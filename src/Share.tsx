@@ -1,8 +1,8 @@
 // Спільні сейфи (учасники, запрошення) і шифрування (пароль, код відновлення) — частини вікна синхронізації.
 import { useEffect, useState } from 'react'
 import { Check, Copy, KeyRound, Link2, Lock, LogOut, Share2, UserMinus, Users } from 'lucide-react'
-import { acceptInvite, createInvite, listMembers, previewInvite, removeMember, revokeInvites, setMemberRole, type Member, type Role } from './sync'
-import { createKeys, unlockKeys, type VaultKeys } from './crypto'
+import { acceptInvite, createInvite, listMembers, listVaults, previewInvite, removeMember, revokeInvites, setMemberRole, updateKeys, type Member, type Role } from './sync'
+import { createKeys, loadMaster, rewrapKeys, unlockKeys, type VaultKeys } from './crypto'
 import { Sheet } from './ui'
 
 export const ROLE_TEXT: Record<Role, string> = { owner: 'власник', edit: 'може редагувати', read: 'лише читає' }
@@ -74,6 +74,56 @@ export function EncryptSetup({ onReady, onCancel }: { onReady(r: { keys: VaultKe
   )
 }
 
+// ---------- Змінити пароль шифрування ----------
+
+export function ChangePassword({ vaultId, onDone }: { vaultId: number; onDone(): void }) {
+  const [pass, setPass] = useState('')
+  const [again, setAgain] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const weak = pass.length > 0 && pass.length < 10
+  return (
+    <form
+      className="enc-box"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (weak || pass !== again) return
+        setBusy(true)
+        setErr(null)
+        try {
+          const master = await loadMaster(vaultId)
+          const keys = (await listVaults()).find((v) => v.id === vaultId)?.keys
+          if (!master || !keys) throw new Error('Спершу відкрийте сейф на цьому пристрої.')
+          await updateKeys(vaultId, await rewrapKeys(keys, master, pass))
+          onDone()
+        } catch (x) {
+          setErr((x as Error).message)
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <h4>
+        <KeyRound size={16} /> Новий пароль шифрування
+      </h4>
+      <p className="small">На інших пристроях, де сейф уже відкрито, нічого вводити не треба. Код відновлення лишається той самий.</p>
+      <input type="password" autoComplete="new-password" placeholder="Новий пароль (від 10 знаків)" value={pass} onChange={(e) => setPass(e.target.value)} autoFocus />
+      <input type="password" autoComplete="new-password" placeholder="Ще раз" value={again} onChange={(e) => setAgain(e.target.value)} />
+      {weak && <p className="sync-error">Хоча б 10 знаків.</p>}
+      {again && again !== pass && <p className="sync-error">Паролі не збігаються.</p>}
+      {err && <p className="sync-error">{err}</p>}
+      <div className="row">
+        <button type="button" className="btn ghost" onClick={onDone}>
+          Скасувати
+        </button>
+        <button className="btn primary" disabled={busy || !pass || weak || pass !== again}>
+          {busy ? 'Зберігаю…' : 'Змінити пароль'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
 // ---------- Розблокувати зашифрований сейф на цьому пристрої ----------
 
 export function Unlock({ keys, name, onUnlock }: { keys: VaultKeys; name: string; onUnlock(master: Uint8Array): void }) {
@@ -111,7 +161,7 @@ export function Unlock({ keys, name, onUnlock }: { keys: VaultKeys; name: string
 
 // ---------- Учасники спільного сейфу ----------
 
-export function Sharing({ vaultId, encrypted, onRole, onLeft }: { vaultId: number; encrypted?: boolean; onRole(r: Role): void; onLeft(): void }) {
+export function Sharing({ vaultId, encrypted, onRole, onLeft, onMembers }: { vaultId: number; encrypted?: boolean; onRole(r: Role): void; onLeft(): void; onMembers?(count: number, owner: boolean): void }) {
   const [data, setData] = useState<{ role: Role; members: Member[]; invites: number } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [invite, setInvite] = useState<{ url: string; role: 'edit' | 'read' } | null>(null)
@@ -119,7 +169,7 @@ export function Sharing({ vaultId, encrypted, onRole, onLeft }: { vaultId: numbe
   const [copied, setCopied] = useState(false)
   const load = () =>
     listMembers(vaultId)
-      .then((d) => (setData(d), onRole(d.role)))
+      .then((d) => (setData(d), onRole(d.role), onMembers?.(d.members.length, d.role === 'owner')))
       .catch((e) => setErr(e.message))
   useEffect(() => void load(), [vaultId]) // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (fn: () => Promise<unknown>) => {

@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { FileText, Layers, PenTool } from 'lucide-react'
+import { FileText, LayoutDashboard, Layers, PenTool } from 'lucide-react'
 import { TEMPLATES, type Template } from './templates'
 import { mineralOf, mineralStyle } from './strata'
 import { badName, Sheet } from './ui'
 
-export type Kind = 'note' | 'drawing' | 'folder'
+export type Kind = 'note' | 'drawing' | 'canvas' | 'folder'
 
 type Props = {
   dirs: string[]
@@ -18,6 +18,7 @@ type Props = {
 const KINDS: { id: Kind; label: string; icon: React.ReactNode }[] = [
   { id: 'note', label: 'Нотатка', icon: <FileText size={17} /> },
   { id: 'drawing', label: 'Малюнок', icon: <PenTool size={17} /> },
+  { id: 'canvas', label: 'Дошка', icon: <LayoutDashboard size={17} /> },
   { id: 'folder', label: 'Папка', icon: <Layers size={17} /> },
 ]
 
@@ -31,7 +32,7 @@ export function CreateSheet(p: Props) {
   // куди: корінь, усі пласти і вибрана папка (якщо глибше)
   const places = ['', ...p.dirs.filter((d) => !d.includes('/'))]
   if (dir && !places.includes(dir)) places.push(dir)
-  const placeholder = kind === 'note' ? 'Назва, наприклад «План на тиждень»' : kind === 'drawing' ? 'Назва малюнка, наприклад «Схема проєкту»' : dir ? 'Назва папки' : 'Назва пласту, наприклад «Навчання»'
+  const placeholder = kind === 'note' ? 'Назва, наприклад «План на тиждень»' : kind === 'drawing' ? 'Назва малюнка, наприклад «Схема проєкту»' : kind === 'canvas' ? 'Назва дошки, наприклад «Карта дослідження»' : dir ? 'Назва папки' : 'Назва пласту, наприклад «Навчання»'
 
   return (
     <Sheet onClose={p.onClose} title="Створити" wide>

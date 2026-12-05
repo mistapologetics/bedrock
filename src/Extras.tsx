@@ -134,7 +134,7 @@ export function HistorySheet({ vaultName, path, current, onRestore, onClose }: {
 
 // ---------- Нагадування ----------
 
-export function ReminderSheet({ onAdd, onClose }: { onAdd(date: string, time?: string): void; onClose(): void }) {
+export function ReminderSheet({ onAdd, onClose, extra }: { onAdd(date: string, time?: string): void; onClose(): void; extra?: React.ReactNode }) {
   const today = dayKey()
   const [date, setDate] = useState(today)
   const [time, setTime] = useState('')
@@ -170,6 +170,7 @@ export function ReminderSheet({ onAdd, onClose }: { onAdd(date: string, time?: s
           </label>
         </div>
         <p className="hint">Рядок стане завданням із датою. Воно з’явиться на огляді в «Сьогодні», а якщо вказати час — Бедрок нагадає сповіщенням (коли він відкритий або встановлений на екран).</p>
+        {extra}
         <button className="btn primary">
           <Bell size={17} /> Додати нагадування
         </button>

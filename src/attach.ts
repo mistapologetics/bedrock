@@ -6,6 +6,8 @@ import { dirName, freeName, join, type Vault } from './vault'
 export const IMAGE = /\.(png|jpe?g|webp|gif)$/i
 export const isImage = (p: string) => IMAGE.test(p)
 export const isPdf = (p: string) => /\.pdf$/i.test(p)
+export const AUDIO = /\.(webm|ogg|m4a|mp3)$/i
+export const isAudio = (p: string) => AUDIO.test(p)
 const pad = (n: number) => String(n).padStart(2, '0')
 const MAX_SIDE = 1600
 
@@ -34,7 +36,7 @@ async function shrink(file: File): Promise<{ blob: Blob; ext: string }> {
 export async function saveAttachment(v: Vault, file: File) {
   const { blob, ext } = await shrink(file)
   const d = new Date()
-  const stem = `${file.type.startsWith('image/') ? 'фото' : 'файл'}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
+  const stem = `${file.type.startsWith('image/') ? 'фото' : file.type.startsWith('audio/') ? 'голос' : 'файл'}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
   await v.mkdir(ATTACH_DIR)
   const path = await freeName(v, ATTACH_DIR, stem, ext)
   await v.writeBlob(path, blob)
@@ -51,7 +53,7 @@ export async function fileUrl(v: Vault, path: string) {
   const hit = urls.get(path)
   if (hit) return hit
   const blob = await v.readBlob(path)
-  const type = isPdf(path) ? 'application/pdf' : /\.webp$/i.test(path) ? 'image/webp' : /\.png$/i.test(path) ? 'image/png' : /\.gif$/i.test(path) ? 'image/gif' : 'image/jpeg'
+  const type = isPdf(path) ? 'application/pdf' : isAudio(path) ? (/\.mp3$/i.test(path) ? 'audio/mpeg' : /\.m4a$/i.test(path) ? 'audio/mp4' : /\.ogg$/i.test(path) ? 'audio/ogg' : 'audio/webm') : /\.webp$/i.test(path) ? 'image/webp' : /\.png$/i.test(path) ? 'image/png' : /\.gif$/i.test(path) ? 'image/gif' : 'image/jpeg'
   const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type }))
   urls.set(path, url)
   return url

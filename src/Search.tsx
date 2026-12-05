@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { CornerDownLeft, FilePlus, FileText, Folder, Hash, PenTool, Search as SearchIcon } from 'lucide-react'
-import { isDrawing, snippet, stem, tags } from './md'
+import { CornerDownLeft, FilePlus, FileText, Folder, Hash, PenTool, LayoutDashboard, Search as SearchIcon } from 'lucide-react'
+import { isCanvas, isDrawing, snippet, stem, tags } from './md'
 import { mineralOf, mineralStyle } from './strata'
 import { dirName } from './vault'
 import { Kbd, Sheet } from './ui'
@@ -37,7 +37,7 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
       group,
       label: stem(p),
       hint,
-      icon: isDrawing(p) ? <PenTool size={17} /> : <FileText size={17} />,
+      icon: isDrawing(p) ? <PenTool size={17} /> : isCanvas(p) ? <LayoutDashboard size={17} /> : <FileText size={17} />,
       style: mineralStyle(mineralOf(p)),
       run: () => onOpen(p),
     })
@@ -67,7 +67,9 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
       .slice(0, 6)
       .map((d) => ({ key: 'dir:' + d, group: 'Папки', label: d.split('/').pop()!, hint: dirName(d), icon: <Folder size={17} />, style: mineralStyle(mineralOf(d + '/')), run: () => onDir(d) }))
     const out = [...byName.map((p) => fileRow(p)), ...folders, ...byText.map(([p, t]) => fileRow(p, 'У тексті', plain(snippet(t, s, 90))))]
-    out.push(...commands.filter((c) => c.label.toLowerCase().includes(s)).map(cmdRow))
+    // спершу команди, назва яких починається з набраного («Картки» — раніше за «Нова дошка (картки…)»)
+    const starts = (c: Command) => (c.label.toLowerCase().startsWith(s) ? 0 : 1)
+    out.push(...commands.filter((c) => c.label.toLowerCase().includes(s)).sort((a, b) => starts(a) - starts(b)).map(cmdRow))
     if (!files.some((p) => stem(p).toLowerCase() === s)) out.push({ key: 'new', group: 'Створити', label: `Нова нотатка «${q.trim()}»`, icon: <FilePlus size={17} />, run: () => onCreate(q.trim()) })
     return out
   }, [q, files, dirs, index, recent, commands, onOpen, onCreate, onDir])

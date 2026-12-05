@@ -74,6 +74,17 @@ self.addEventListener('message', (e) => {
   if (e.data === 'update') self.skipWaiting()
 })
 
+// Нагадування з сервера (push) — приходять, навіть коли Бедрок закрито
+self.addEventListener('push', (e) => {
+  let m = {}
+  try {
+    m = e.data ? e.data.json() : {}
+  } catch (_) {}
+  const hit = /#open=(.+)$/.exec(m.url || '')
+  const path = hit ? decodeURIComponent(hit[1]) : ''
+  e.waitUntil(self.registration.showNotification(m.title || 'Бедрок', { body: m.body || '', tag: m.tag, data: { path }, icon: '/icon.svg' }))
+})
+
 // Нагадування: натиснули на сповіщення — відкриваємо (або показуємо) Бедрок на потрібній нотатці
 self.addEventListener('notificationclick', (e) => {
   e.notification.close()

@@ -1,6 +1,6 @@
 // Властивості нотатки (поля вгорі) і вигляд папки таблицею — як бази в Notion, але у звичайних .md-файлах.
-import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowDown, ArrowUp, Columns3, Filter, Plus, Rows3, X } from 'lucide-react'
 import { splitFrontmatter, stem, type Prop } from './md'
 import { mineralOf, mineralStyle } from './strata'
 import { Sheet } from './ui'
@@ -71,6 +71,17 @@ export function TableSheet({ dir, index, onOpen, onSet, onClose }: { dir: string
   const [edit, setEdit] = useState<{ path: string; key: string; value: string } | null>(null)
   const [newCol, setNewCol] = useState('')
   const [extra, setExtra] = useState<string[]>([])
+  // вигляд пам'ятаємо для кожної папки
+  const viewKey = `bedrock.table:${dir}`
+  const [view, setView] = useState<{ mode: 'table' | 'board'; group: string; fkey: string; fval: string }>(() => {
+    try {
+      return { mode: 'table', group: '', fkey: '', fval: '', ...JSON.parse(localStorage.getItem(viewKey) ?? '{}') }
+    } catch {
+      return { mode: 'table', group: '', fkey: '', fval: '' }
+    }
+  })
+  useEffect(() => localStorage.setItem(viewKey, JSON.stringify(view)), [view, viewKey])
+  const [drag, setDrag] = useState<string | null>(null)
 
   const rows: Row[] = useMemo(
     () =>
@@ -88,13 +99,35 @@ export function TableSheet({ dir, index, onOpen, onSet, onClose }: { dir: string
   const sorted = useMemo(() => {
     const val = (r: Row) => (sort.key ? (r.props.get(sort.key) ?? '') : stem(r.path))
     const coll = new Intl.Collator('uk', { numeric: true, sensitivity: 'base' })
-    return [...rows].sort((a, b) => {
+    const q = view.fval.trim().toLowerCase()
+    const shown = rows.filter((r) => {
+      if (!q) return true
+      const vals = view.fkey ? [r.props.get(view.fkey) ?? ''] : [stem(r.path), ...r.props.values()]
+      return q === '—' ? vals.every((v) => !v) : vals.some((v) => v.toLowerCase().includes(q))
+    })
+    return shown.sort((a, b) => {
       const x = val(a)
       const y = val(b)
       if (!x !== !y) return x ? -1 : 1 // порожні — внизу
       return coll.compare(x, y) * (sort.up ? 1 : -1)
     })
-  }, [rows, sort])
+  }, [rows, sort, view.fkey, view.fval])
+
+  // групи: за значенням вибраної властивості (порожні — окремо, в кінці)
+  const groupKey = view.mode === 'board' ? view.group || cols[0] || '' : view.group
+  const groups = useMemo(() => {
+    if (!groupKey) return [{ value: '', rows: sorted }]
+    const m = new Map<string, Row[]>()
+    for (const r of rows) {
+      const v = r.props.get(groupKey) ?? ''
+      if (!m.has(v)) m.set(v, [])
+    }
+    for (const r of sorted) m.get(r.props.get(groupKey) ?? '')!.push(r)
+    const coll = new Intl.Collator('uk', { numeric: true, sensitivity: 'base' })
+    return [...m]
+      .sort(([a], [b]) => (!a !== !b ? (a ? -1 : 1) : coll.compare(a, b)))
+      .map(([value, rs]) => ({ value, rows: rs }))
+  }, [rows, sorted, groupKey])
 
   const head = (key: string, label: string) => (
     <th key={key || '·'}>
@@ -111,8 +144,92 @@ export function TableSheet({ dir, index, onOpen, onSet, onClose }: { dir: string
   return (
     <Sheet onClose={onClose} title={`${dir ? dir.split('/').pop() : 'Увесь сейф'} · таблиця`} wide className="table-sheet">
       <div className="sheet-body">
+        {rows.length > 0 && (
+          <div className="table-tools">
+            <div className="seg">
+              <button className={view.mode === 'table' ? 'on' : ''} onClick={() => setView({ ...view, mode: 'table' })}>
+                <Rows3 size={14} /> Таблиця
+              </button>
+              <button className={view.mode === 'board' ? 'on' : ''} onClick={() => setView({ ...view, mode: 'board' })} disabled={!cols.length} title={cols.length ? '' : 'Спершу додайте властивість'}>
+                <Columns3 size={14} /> Дошка
+              </button>
+            </div>
+            <label className="tool">
+              <span>{view.mode === 'board' ? 'Колонки за' : 'Групувати'}</span>
+              <select value={view.mode === 'board' ? groupKey : view.group} onChange={(e) => setView({ ...view, group: e.target.value })}>
+                {view.mode === 'table' && <option value="">без груп</option>}
+                {cols.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="tool filter">
+              <Filter size={14} />
+              <select value={view.fkey} onChange={(e) => setView({ ...view, fkey: e.target.value })} aria-label="Де шукати">
+                <option value="">усюди</option>
+                {cols.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <input value={view.fval} placeholder="містить… (— = порожньо)" onChange={(e) => setView({ ...view, fval: e.target.value })} aria-label="Фільтр" />
+              {view.fval && (
+                <button className="icon" title="Скинути фільтр" onClick={() => setView({ ...view, fval: '' })}>
+                  <X size={14} />
+                </button>
+              )}
+            </label>
+            <span className="muted small">
+              {sorted.length} з {rows.length}
+            </span>
+          </div>
+        )}
         {!rows.length ? (
           <p className="empty-note">У цій папці ще немає нотаток</p>
+        ) : view.mode === 'board' && groupKey ? (
+          <div className="board">
+            {groups.map((g) => (
+              <section
+                key={g.value || '·'}
+                className={`board-col ${drag ? 'drop' : ''}`}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  if (drag) onSet(drag, groupKey, g.value)
+                  setDrag(null)
+                }}
+              >
+                <h4>
+                  {g.value || <span className="faint">Без значення</span>} <small>{g.rows.length}</small>
+                </h4>
+                {g.rows.map((r) => (
+                  <article key={r.path} className="board-card" style={mineralStyle(mineralOf(r.path))} draggable onDragStart={() => setDrag(r.path)} onDragEnd={() => setDrag(null)}>
+                    <button className="board-title" onClick={() => onOpen(r.path)}>
+                      <i /> {stem(r.path)}
+                    </button>
+                    {[...r.props]
+                      .filter(([k, v]) => k !== groupKey && v)
+                      .slice(0, 3)
+                      .map(([k, v]) => (
+                        <small key={k}>
+                          {k}: <b>{v}</b>
+                        </small>
+                      ))}
+                    <select className="board-move" value={g.value} onChange={(e) => onSet(r.path, groupKey, e.target.value)} aria-label={`${groupKey}: ${stem(r.path)}`}>
+                      {groups.map((x) => (
+                        <option key={x.value || '·'} value={x.value}>
+                          {x.value || 'Без значення'}
+                        </option>
+                      ))}
+                    </select>
+                  </article>
+                ))}
+              </section>
+            ))}
+          </div>
         ) : (
           <div className="table-wrap">
             <table className="ptable">
@@ -132,8 +249,16 @@ export function TableSheet({ dir, index, onOpen, onSet, onClose }: { dir: string
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {sorted.map((r) => (
+              {groups.map((g) => (
+              <tbody key={g.value || '·'}>
+                {groupKey && (
+                  <tr className="group-row">
+                    <th colSpan={cols.length + 2}>
+                      {g.value || <span className="faint">Без значення</span>} <small>{g.rows.length}</small>
+                    </th>
+                  </tr>
+                )}
+                {g.rows.map((r) => (
                   <tr key={r.path}>
                     <td className="pname" style={mineralStyle(mineralOf(r.path))}>
                       <button onClick={() => onOpen(r.path)} title={r.path}>
@@ -162,10 +287,15 @@ export function TableSheet({ dir, index, onOpen, onSet, onClose }: { dir: string
                   </tr>
                 ))}
               </tbody>
+              ))}
             </table>
           </div>
         )}
-        <p className="hint">Колонки — це властивості нотаток (поля вгорі нотатки). Натисніть клітинку, щоб змінити; заголовок — щоб упорядкувати.</p>
+        <p className="hint">
+          {view.mode === 'board'
+            ? 'Колонки дошки — значення вибраної властивості. Перетягніть картку в іншу колонку (або виберіть унизу картки), щоб змінити значення.'
+            : 'Колонки — це властивості нотаток (поля вгорі нотатки). Натисніть клітинку, щоб змінити; заголовок — щоб упорядкувати.'}
+        </p>
       </div>
     </Sheet>
   )

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Cloud, CloudOff, Lock, LogOut, Monitor, RefreshCw, Smartphone, Unlink, Users } from 'lucide-react'
+import { Cloud, CloudOff, KeyRound, Lock, LogOut, Monitor, RefreshCw, Smartphone, Unlink, Users } from 'lucide-react'
 import { createVault, listDevices, listVaults, loginUrl, revokeDevice, type Account, type CloudVault, type Device, type Link } from './sync'
 import { Modal } from './ui'
-import { EncryptSetup, ROLE_TEXT, Sharing, Unlock } from './Share'
-import { saveMaster } from './crypto'
+import { ChangePassword, EncryptSetup, ROLE_TEXT, Sharing, Unlock } from './Share'
+import { saveMaster, type VaultKeys } from './crypto'
 import type { Role } from './sync'
 
 export type SyncStatus = 'off' | 'idle' | 'syncing' | 'error' | 'offline' | 'locked'
@@ -24,6 +24,8 @@ type Props = {
   hasKey: boolean
   onUnlocked(): void
   onRole(r: Role): void
+  /** Зашифрувати вже під'єднаний сейф: новий зашифрований сейф у хмарі замість старого */
+  onEncrypt(keys: VaultKeys, master: Uint8Array): Promise<void>
 }
 
 export const STATUS_TEXT: Record<SyncStatus, string> = {
@@ -59,6 +61,9 @@ export function SyncPanel(p: Props) {
   const [, tick] = useState(0)
   const [encrypt, setEncrypt] = useState(false)
   const [setup, setSetup] = useState(false)
+  const [changing, setChanging] = useState(false)
+  const [encrypting, setEncrypting] = useState(false)
+  const [solo, setSolo] = useState(false) // у сейфі лише ми — тоді його можна зашифрувати
 
   // зашифрований сейф уже пов'язано, але ключа на цьому пристрої немає — потрібні дані ключа з хмари
   const needKey = !!p.link?.encrypted && !p.hasKey
@@ -230,9 +235,41 @@ export function SyncPanel(p: Props) {
             {p.link.encrypted && !needKey && (
               <p className="small muted enc-note">
                 <Lock size={13} /> Сейф зашифровано на пристрої: сервер бачить лише назви файлів.
+                {p.link.role !== 'read' && p.link.role !== 'edit' && !changing && (
+                  <button className="link-btn" onClick={() => setChanging(true)}>
+                    Змінити пароль
+                  </button>
+                )}
               </p>
             )}
-            <Sharing vaultId={p.link.vaultId} encrypted={p.link.encrypted} onRole={p.onRole} onLeft={p.onUnlink} />
+            {changing && <ChangePassword vaultId={p.link.vaultId} onDone={() => setChanging(false)} />}
+            {!p.link.encrypted && solo && !encrypting && (
+              <button className="link-btn enc-start" onClick={() => setEncrypting(true)}>
+                <KeyRound size={13} /> Зашифрувати цей сейф на пристрої…
+              </button>
+            )}
+            {encrypting && (
+              <>
+                <p className="small muted">У хмарі з’явиться зашифрований сейф із тими самими нотатками, а незашифровану копію буде видалено з сервера. На інших пристроях сейф треба буде під’єднати заново.</p>
+                <EncryptSetup
+                  onCancel={() => setEncrypting(false)}
+                  onReady={async ({ keys, master }) => {
+                    setBusy(true)
+                    setErr(null)
+                    try {
+                      await p.onEncrypt(keys, master)
+                      setEncrypting(false)
+                    } catch (e) {
+                      setErr((e as Error).message)
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                />
+                {busy && <p className="muted small">Шифрую й переношу нотатки…</p>}
+              </>
+            )}
+            <Sharing vaultId={p.link.vaultId} encrypted={p.link.encrypted} onRole={p.onRole} onLeft={p.onUnlink} onMembers={(n, owner) => setSolo(owner && n <= 1)} />
             <Devices onSignOut={p.onSignOut} />
             <div className="sync-actions">
               <button className="btn primary" disabled={p.status === 'syncing'} onClick={p.onSyncNow}>

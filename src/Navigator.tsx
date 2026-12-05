@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { ChevronRight, Ellipsis, FileText, Folder, Image, Pin, PinOff, Plus, PenTool, Trash2 } from 'lucide-react'
+import { ChevronRight, Ellipsis, FileText, Folder, Image, Pin, PinOff, Plus, PenTool, Trash2, LayoutDashboard } from 'lucide-react'
 import { Swipe } from './ui'
 import { isImage } from './attach'
 import type { Entry } from './vault'
-import { isDrawing, stem } from './md'
+import { isCanvas, isDrawing, stem } from './md'
 import { mineralOf, mineralStyle } from './strata'
 
 type Props = {
@@ -76,7 +76,7 @@ export function Navigator(p: Props) {
           {...(isDir ? dropProps(e.path) : {})}
         >
           <button className="nrow-main" onClick={() => (isDir ? toggle(e.path) : p.onOpen(e.path))} title={e.path}>
-            {isDir ? <ChevronRight size={14} className={`chev ${isOpen ? 'open' : ''}`} /> : isDrawing(e.path) ? <PenTool size={15} className="ficon" /> : isImage(e.path) ? <Image size={15} className="ficon" /> : <FileText size={15} className="ficon" />}
+            {isDir ? <ChevronRight size={14} className={`chev ${isOpen ? 'open' : ''}`} /> : isDrawing(e.path) ? <PenTool size={15} className="ficon" /> : isCanvas(e.path) ? <LayoutDashboard size={15} className="ficon" /> : isImage(e.path) ? <Image size={15} className="ficon" /> : <FileText size={15} className="ficon" />}
             {isDir && <Folder size={15} className="ficon tinted" />}
             <span className="nrow-name">{isDir ? e.name : stem(e.name)}</span>
             {isDir && <span className="nrow-count">{countFiles(e)}</span>}

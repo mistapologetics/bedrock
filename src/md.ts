@@ -5,7 +5,9 @@ export const NOTE_EXT = '.md'
 export const DRAW_EXT = '.excalidraw'
 export const isNote = (p: string) => p.toLowerCase().endsWith(NOTE_EXT)
 export const isDrawing = (p: string) => p.toLowerCase().endsWith(DRAW_EXT)
-export const stem = (p: string) => baseName(p).replace(/\.(md|excalidraw)$/i, '')
+export const CANVAS_EXT = '.canvas'
+export const isCanvas = (p: string) => p.toLowerCase().endsWith(CANVAS_EXT)
+export const stem = (p: string) => baseName(p).replace(/\.(md|excalidraw|canvas)$/i, '')
 
 const WIKI = /\[\[([^\]\n]+?)\]\]/g
 

@@ -7,10 +7,11 @@
 //  - «віддати»: усі файли, чий відбиток відрізняється від synced, надсилаємо разом із base=synced;
 //    сервер приймає зміну, лише якщо в нього досі та сама версія (інакше — конфлікт, див. вище).
 // Так жодна зміна не губиться, навіть якщо пристрій довго був без інтернету.
-import { clear, createStore, del, get, set } from 'idb-keyval'
+import { clear, createStore, del, get, set, setMany } from 'idb-keyval'
 import { baseName, dirName, freeName, type Entry, type Vault } from './vault'
 import { mergeSettings, SETTINGS } from './data'
 import type { Codec, VaultKeys } from './crypto'
+import { merge3 } from './merge'
 
 export const MIST_URL = ((import.meta.env.VITE_MIST_URL as string | undefined) || 'https://mistapologetics.com').replace(/\/+$/, '')
 const TOKEN_KEY = 'bedrock.token'
@@ -49,7 +50,7 @@ export function captureToken() {
   return true
 }
 
-async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: string; body?: unknown; keepalive?: boolean } = {}): Promise<T> {
   const token = getToken()
   if (!token) throw new SyncError('auth', 'Увійдіть через МІСТ.')
   let res: Response
@@ -58,6 +59,7 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
       method: init.method ?? 'GET',
       headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      keepalive: init.keepalive,
     })
   } catch {
     throw new SyncError('offline', 'Немає зв’язку з сервером.')
@@ -78,6 +80,8 @@ export const createVault = (name: string, keys?: VaultKeys) =>
   api<{ vault: CloudVault }>('/api/bedrock/vaults', { method: 'POST', body: keys ? { name, encrypted: true, keys } : { name } }).then((r) => r.vault)
 
 // ---------- Спільні сейфи ----------
+export const updateKeys = (id: number, keys: VaultKeys) => api(`/api/bedrock/vaults/${id}`, { method: 'PATCH', body: { keys } })
+export const deleteVault = (id: number) => api(`/api/bedrock/vaults/${id}`, { method: 'DELETE' })
 export const listMembers = (id: number) => api<{ role: Role; members: Member[]; invites: number }>(`/api/bedrock/vaults/${id}/members`)
 export const setMemberRole = (id: number, user: number, role: Role) => api(`/api/bedrock/vaults/${id}/members`, { method: 'PATCH', body: { user, role } })
 export const removeMember = (id: number, user: number) => api(`/api/bedrock/vaults/${id}/members?user=${user}`, { method: 'DELETE' })
@@ -117,8 +121,8 @@ export const clearLinks = () => clear(links)
 // Що синхронізуємо: нотатки, малюнки, фото й PDF-вкладення, а також папки (у протоколі — шлях із «/» у кінці, щоб
 // і порожні пласти з'являлися на інших пристроях) і налаштування сейфу. Правила назв ті самі, що на сервері: файл
 // із недопустимою назвою просто пропускаємо, щоб він не зупиняв синхронізацію всього іншого.
-const SYNCABLE = /\.(md|excalidraw|canvas|txt|png|jpe?g|webp|gif|pdf)$/i
-export const BINARY = /\.(png|jpe?g|webp|gif|pdf)$/i
+const SYNCABLE = /\.(md|excalidraw|canvas|txt|png|jpe?g|webp|gif|pdf|webm|ogg|m4a|mp3)$/i
+export const BINARY = /\.(png|jpe?g|webp|gif|pdf|webm|ogg|m4a|mp3)$/i
 const okPath = (p: string, dir: boolean) =>
   p === SETTINGS ||
   (p.length <= 400 &&
@@ -152,7 +156,7 @@ async function conflictPath(v: Vault, path: string) {
   return freeName(v, dirName(path), `${stem} (конфлікт ${stamp})`, ext)
 }
 
-export type SyncReport = { pulled: string[]; pushed: number; conflicts: string[] }
+export type SyncReport = { pulled: string[]; pushed: number; conflicts: string[]; merged: string[] }
 export type SyncHooks = {
   /** Файл зараз буде перезаписано версією з іншого пристрою — можна зберегти стару в історію. */
   beforeOverwrite?(path: string, old: string): Promise<void>
@@ -165,10 +169,20 @@ export type SyncHooks = {
 // Невеликий запас назад у часі: зміна, записана іншим запитом на мить раніше, не проскочить повз нас.
 const OVERLAP_MS = 120_000
 
-type Local = { hash: string; content?: string; blob?: Blob }
+type Local = { hash: string; content?: string; blob?: Blob; plain?: string }
+
+// Остання спільна з сервером версія тексту нотатки — щоб зливати зміни з двох пристроїв, а не робити копію
+const bases = createStore('bedrock-bases', 'text')
+const TEXT = /\.(md|txt)$/i
+const bkey = (vault: number, path: string) => `${vault}\u0000${path}`
 
 export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Promise<SyncReport> {
-  const report: SyncReport = { pulled: [], pushed: 0, conflicts: [] }
+  const report: SyncReport = { pulled: [], pushed: 0, conflicts: [], merged: [] }
+  const newBases = new Map<string, string>()
+  const remember = (path: string, plain?: string) => {
+    if (plain !== undefined && TEXT.test(path) && plain.length < 1_000_000) newBases.set(path, plain)
+  }
+  const baseOf = async (path: string) => newBases.get(path) ?? (await get<string>(bkey(link.vaultId, path), bases).catch(() => undefined))
   const bin = (link.bin ??= {})
   // «дріт» — те, що лежить на сервері: для зашифрованого сейфу це шифр, інакше — сам текст
   const E = hooks.codec ? hooks.codec.enc : async (x: string) => x
@@ -202,7 +216,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
     const plain = await v.read(path).catch(() => null)
     if (plain === null) continue
     const content = await E(plain)
-    local.set(path, { content, hash: await sha256(content) })
+    local.set(path, { content, hash: await sha256(content), plain })
   }
   const contentOf = async (f: Local) => (f.content ??= f.blob ? await E(await toBase64(f.blob)) : '')
   const dirGone: string[] = [] // папки, видалені на іншому пристрої: прибираємо в кінці, якщо в них нічого не лишилось
@@ -220,7 +234,8 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
       if (path === SETTINGS) await v.mkdir(dirName(SETTINGS)).catch(() => {})
       await v.write(path, plain)
     }
-    local.set(path, { content, hash })
+    local.set(path, { content, hash, plain: BINARY.test(path) ? undefined : plain })
+    remember(path, plain)
   }
   // Зберегти нашу версію як конфліктну копію (вона піде на сервер як новий файл)
   const keepAsConflict = async (path: string) => {
@@ -237,6 +252,20 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
       link.synced[path] = server.hash!
       report.pulled.push(path)
       return
+    }
+    const theirs = await D(server.content ?? '')
+    const base = TEXT.test(path) ? await baseOf(path) : undefined
+    if (base !== undefined) {
+      const merged = merge3(base, await D(await contentOf(local.get(path)!)), theirs)
+      if (merged !== null) {
+        // правили різні місця — зливаємо; злитий текст піде на сервер поверх його версії
+        await writeLocal(path, await E(merged))
+        remember(path, theirs)
+        link.synced[path] = server.hash!
+        report.pulled.push(path)
+        report.merged.push(path)
+        return
+      }
     }
     await keepAsConflict(path)
     await writeLocal(path, server.content ?? '')
@@ -286,6 +315,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
       if (f.hash === synced) continue
       if (mine?.hash === f.hash) {
         link.synced[f.path] = f.hash!
+        remember(f.path, mine.plain)
         continue
       }
       if (!mine || mine.hash === synced) {
@@ -331,7 +361,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
       const res = await api<{ results: PushResult[] }>('/api/bedrock/sync', { method: 'POST', body: { vault: link.vaultId, changes: batch } })
       for (const r of res.results) {
         if ('ok' in r) {
-          if (r.hash) link.synced[r.path] = r.hash
+          if (r.hash) (link.synced[r.path] = r.hash), remember(r.path, local.get(r.path)?.plain)
           else delete link.synced[r.path]
           report.pushed++
           continue
@@ -366,6 +396,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
   }
 
   for (const p of Object.keys(bin)) if (!local.has(p)) delete bin[p]
+  if (newBases.size) await setMany([...newBases].map(([p, t]) => [bkey(link.vaultId, p), t]), bases).catch(() => {})
   link.lastSync = Date.now()
   return report
 }
