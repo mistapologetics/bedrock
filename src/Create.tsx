@@ -31,7 +31,7 @@ export function CreateSheet(p: Props) {
   // куди: корінь, усі пласти і вибрана папка (якщо глибше)
   const places = ['', ...p.dirs.filter((d) => !d.includes('/'))]
   if (dir && !places.includes(dir)) places.push(dir)
-  const placeholder = kind === 'note' ? 'Назва, наприклад «Даниїла 7»' : kind === 'drawing' ? 'Назва малюнка, наприклад «Схема 70 тижнів»' : dir ? 'Назва папки' : 'Назва пласту, наприклад «Пророцтва»'
+  const placeholder = kind === 'note' ? 'Назва, наприклад «План на тиждень»' : kind === 'drawing' ? 'Назва малюнка, наприклад «Схема проєкту»' : dir ? 'Назва папки' : 'Назва пласту, наприклад «Навчання»'
 
   return (
     <Sheet onClose={p.onClose} title="Створити" wide>

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   ArrowRight,
   ArrowUpRight,
+  ChevronDown,
   Cloud,
   CloudOff,
   Ellipsis,
@@ -354,10 +355,7 @@ export default function App() {
   async function createStarter() {
     if (!vault) return
     for (const f of STARTER_FOLDERS) await vault.mkdir(f)
-    const picks = ['lapis', 'malachite', 'ochre', 'amethyst', 'amber'] as const
-    STARTER_FOLDERS.map(layerOf)
-      .filter((l, i, a) => a.indexOf(l) === i)
-      .forEach((l, i) => setMineral(l, picks[i % picks.length]))
+    // кольори пластів рахуються з назви — однакові на всіх пристроях
     await load(vault)
   }
 
@@ -434,10 +432,7 @@ export default function App() {
       if (!vault) return
       if (e.key === 'Escape' && focus && !panel) return setFocus(false)
       if (e.altKey && !e.ctrlKey && e.code === 'KeyN') return (e.preventDefault(), newHere())
-      if (!(e.ctrlKey || e.metaKey)) {
-        if (!e.altKey && e.key.length === 1 && (e.target as HTMLElement).closest?.('.editor')) setTyping(true)
-        return
-      }
+      if (!(e.ctrlKey || e.metaKey)) return
       const c = e.code
       if ((c === 'KeyK' || c === 'KeyP' || c === 'KeyO') && !e.shiftKey) (e.preventDefault(), setPanel({ type: 'search' }))
       else if (c === 'KeyF' && e.shiftKey) (e.preventDefault(), setPanel({ type: 'search' }))
@@ -450,16 +445,34 @@ export default function App() {
   })
 
   useEffect(() => {
-    // Телефон: поки відкрита клавіатура (фокус у тексті) — нижня панель ховається.
-    const coarse = matchMedia('(pointer: coarse)')
-    const editable = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('.editor, .capture, .field, input, textarea')
-    const fin = (e: FocusEvent) => coarse.matches && editable(e.target) && setTyping(true)
-    const fout = () => coarse.matches && setTimeout(() => !editable(document.activeElement) && setTyping(false), 50)
-    const moved = (e: PointerEvent) => e.pointerType === 'mouse' && setTyping(false)
-    document.addEventListener('focusin', fin)
-    document.addEventListener('focusout', fout)
-    document.addEventListener('pointermove', moved)
-    return () => (document.removeEventListener('focusin', fin), document.removeEventListener('focusout', fout), document.removeEventListener('pointermove', moved))
+    // Нижня панель ховається ЛИШЕ поки на екрані клавіатура телефона (інакше вона б висіла над клавіатурою).
+    // Клавіатуру видно з того, що видима висота сторінки стала помітно меншою; закрилась — панель одразу повертається.
+    const vv = window.visualViewport
+    let full = 0
+    const check = () => {
+      const h = vv?.height ?? innerHeight
+      full = Math.max(full, innerHeight, h)
+      const el = document.activeElement
+      const editing = el instanceof HTMLElement && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')
+      const kb = matchMedia('(pointer: coarse)').matches && editing && h < full * 0.8
+      // скільки займає клавіатура знизу — щоб кнопки над нею не ховались за неї (iOS)
+      document.documentElement.style.setProperty('--kb', kb ? `${Math.max(0, innerHeight - h - (vv?.offsetTop ?? 0))}px` : '0px')
+      setTyping(kb)
+    }
+    const later = () => setTimeout(check, 350)
+    const rotate = () => ((full = 0), setTimeout(check, 600))
+    vv?.addEventListener('resize', check)
+    window.addEventListener('resize', check)
+    window.addEventListener('orientationchange', rotate)
+    document.addEventListener('focusin', later)
+    document.addEventListener('focusout', later)
+    return () => {
+      vv?.removeEventListener('resize', check)
+      window.removeEventListener('resize', check)
+      window.removeEventListener('orientationchange', rotate)
+      document.removeEventListener('focusin', later)
+      document.removeEventListener('focusout', later)
+    }
   }, [])
 
   // ---------- Похідні дані ----------
@@ -500,7 +513,7 @@ export default function App() {
         <div className="welcome-card">
           <Logo size={56} />
           <h1>Бедрок</h1>
-          <p className="lead">Тверда основа для ваших досліджень. Нотатки й малюнки — у звичайних файлах, які належать вам.</p>
+          <p className="lead">Тверда основа для ваших думок. Нотатки й малюнки — у звичайних файлах, які належать вам.</p>
           {last?.kind === 'fs' && (
             <button
               className="btn primary big"
@@ -725,9 +738,15 @@ export default function App() {
         </button>
       )}
 
+      {typing && (
+        <button className="kb-done" onMouseDown={(e) => e.preventDefault()} onClick={() => (document.activeElement as HTMLElement | null)?.blur()}>
+          <ChevronDown size={18} /> Готово
+        </button>
+      )}
+
       {focus ? (
         <button className="focus-exit" title="Вийти з фокусу (Esc)" onClick={toggleFocus}>
-          <Minimize2 size={16} />
+          <Minimize2 size={16} /> Вийти з фокусу
         </button>
       ) : (
         <nav className="dock" aria-label="Головне">

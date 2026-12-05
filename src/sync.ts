@@ -82,8 +82,18 @@ export const clearLinks = () => clear(links)
 
 // ---------- Синхронізація ----------
 
+// Що синхронізуємо: нотатки й малюнки, а також папки (у протоколі — шлях із «/» у кінці, щоб і порожні пласти
+// з'являлися на інших пристроях). Правила назв ті самі, що на сервері: файл із недопустимою назвою просто
+// пропускаємо, щоб він не зупиняв синхронізацію всього іншого.
 const SYNCABLE = /\.(md|excalidraw|canvas|txt)$/i
-const flat = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? flat(e.children ?? []) : [e.path]))
+const okPath = (p: string, dir: boolean) =>
+  p.length <= 400 &&
+  !p.includes('\\') &&
+  !/[\u0000-\u001f\u007f:*?"<>|]/.test(p) &&
+  p.split('/').every((s) => s.trim() && s === s.trim() && !s.startsWith('.')) &&
+  (dir || SYNCABLE.test(p))
+const flat = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? [e.path + '/', ...flat(e.children ?? [])] : [e.path]))
+const isDirPath = (p: string) => p.endsWith('/')
 const enc = new TextEncoder()
 export async function sha256(s: string) {
   const buf = await crypto.subtle.digest('SHA-256', enc.encode(s))
@@ -108,10 +118,17 @@ export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
 
   // Що зараз лежить у сейфі
   const local = new Map<string, { content: string; hash: string }>()
-  for (const path of flat(await v.tree()).filter((p) => SYNCABLE.test(p))) {
+  const EMPTY = await sha256('')
+  for (const path of flat(await v.tree())) {
+    if (isDirPath(path)) {
+      if (okPath(path.slice(0, -1), true)) local.set(path, { content: '', hash: EMPTY })
+      continue
+    }
+    if (!okPath(path, false)) continue
     const content = await v.read(path).catch(() => null)
     if (content !== null) local.set(path, { content, hash: await sha256(content) })
   }
+  const dirGone: string[] = [] // папки, видалені на іншому пристрої: прибираємо в кінці, якщо в них нічого не лишилось
 
   const writeLocal = async (path: string, content: string) => {
     await v.write(path, content)
@@ -134,6 +151,21 @@ export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
       link.lastRev = Math.max(link.lastRev, f.rev)
       const synced = link.synced[f.path]
       const mine = local.get(f.path)
+      if (isDirPath(f.path)) {
+        if (f.deleted) {
+          if (mine && synced) dirGone.push(f.path)
+          else delete link.synced[f.path]
+        } else {
+          // нова для нас папка — створюємо; а якщо ми її вже знали й тут видалили — не повертаємо (видалення піде на сервер)
+          if (!mine && !synced) {
+            await v.mkdir(f.path.slice(0, -1))
+            local.set(f.path, { content: '', hash: EMPTY })
+            report.pulled.push(f.path)
+          }
+          if (mine || !synced) link.synced[f.path] = f.hash!
+        }
+        continue
+      }
       if (f.deleted) {
         if (!mine) delete link.synced[f.path]
         else if (synced && mine.hash === synced) {
@@ -165,6 +197,14 @@ export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
     if (!res.more || !res.files.length) break
     since = res.files[res.files.length - 1].rev
   }
+  // спершу найглибші; папку прибираємо лише порожньою — нові файли в ній не загубляться
+  for (const dir of dirGone.sort((a, b) => b.length - a.length)) {
+    delete link.synced[dir]
+    if ([...local.keys()].some((k) => k !== dir && k.startsWith(dir))) continue
+    await v.remove(dir.slice(0, -1)).catch(() => {})
+    local.delete(dir)
+    report.pulled.push(dir)
+  }
 
   // 2. Віддати свої зміни (другий прохід — для конфліктних копій, що з'явилися в першому)
   for (let pass = 0; pass < 2; pass++) {
@@ -195,6 +235,13 @@ export async function syncVault(v: Vault, link: Link): Promise<SyncReport> {
         }
         const s = r.server
         const mine = local.get(r.path)
+        if (isDirPath(r.path)) {
+          // папку створили на обох пристроях або видалили там — просто погоджуємось із сервером
+          if (s && !s.deleted) link.synced[r.path] = s.hash!
+          else if (mine) (delete link.synced[r.path]), (newFiles = true)
+          else delete link.synced[r.path]
+          continue
+        }
         if (!s || s.deleted) {
           // на сервері файлу вже немає: наша версія піде як новий файл наступним проходом
           delete link.synced[r.path]

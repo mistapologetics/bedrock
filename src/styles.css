@@ -779,20 +779,38 @@ code {
 .app.focus .bar:hover {
   opacity: 1;
 }
-.focus-exit {
+.focus-exit,
+.kb-done {
   position: fixed;
-  right: 16px;
+  right: 14px;
   bottom: calc(16px + var(--safe-b));
   z-index: 20;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 14px;
-  color: var(--faint);
-  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: 99px;
+  color: var(--muted);
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--line);
-  opacity: 0.5;
+  box-shadow: var(--shadow);
+  font-weight: 700;
+  font-size: 13px;
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}
+.kb-done {
+  bottom: calc(var(--kb, 0px) + 10px);
+  opacity: 1;
+  color: var(--text);
+  animation: rise 0.15s;
+}
+@media (pointer: coarse) {
+  .focus-exit {
+    opacity: 1;
+  }
 }
 .focus-exit:hover {
   opacity: 1;
@@ -822,7 +840,10 @@ code {
   animation: rise 0.2s;
 }
 .app.typing .link-chip {
-  bottom: calc(16px + var(--safe-b));
+  left: 14px;
+  transform: none;
+  max-width: calc(100vw - 140px);
+  bottom: calc(var(--kb, 0px) + 10px);
 }
 .toast {
   padding: 8px 8px 8px 18px;

@@ -108,8 +108,8 @@ export function Home(p: Props) {
           })}
           {!layers.length && (
             <button className="core empty" onClick={p.onStarter}>
-              <b>Створити пласти для дослідження</b>
-              <span>Пророцтва, Креаціонізм, Біблійні дослідження, Щоденник, Малюнки</span>
+              <b>Створити стартові пласти</b>
+              <span>Проєкти, Конспекти, Думки, Щоденник, Малюнки — потім перейменуєте як завгодно</span>
             </button>
           )}
         </div>
