@@ -971,7 +971,7 @@ export default function App() {
               {crumbs.length ? crumbs.join(' / ') : 'Корінь сейфу'}
             </button>
           ) : (
-            <button className="brand" onClick={() => setPanel({ type: 'more' })}>
+            <button className="brand" onClick={openNav} title="Пласти й папки">
               <Logo size={22} />
               <span>{vault.name}</span>
             </button>
