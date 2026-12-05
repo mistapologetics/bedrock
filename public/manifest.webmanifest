@@ -1,0 +1,10 @@
+{
+  "name": "Бедрок",
+  "short_name": "Бедрок",
+  "description": "Нотатки, дослідження й малюнки у файлах markdown",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fbfaf7",
+  "theme_color": "#b5793a",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

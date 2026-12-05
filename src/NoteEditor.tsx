@@ -1,0 +1,116 @@
+import { useEffect, useRef } from 'react'
+import { Crepe } from '@milkdown/crepe'
+import { remarkStringifyOptionsCtx } from '@milkdown/kit/core'
+import '@milkdown/crepe/theme/common/style.css'
+import '@milkdown/crepe/theme/frame.css'
+import { linkTarget, unescapeWiki } from './md'
+
+type Props = { initial: string; onChange(md: string): void; onOpenLink(name: string): void }
+
+const WIKI = /\[\[([^\]\n]+?)\]\]/g
+
+// Підсвічуємо [[посилання]] через CSS Highlight API — без втручання в DOM редактора.
+function highlightLinks(root: HTMLElement) {
+  const hl = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights
+  const H = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight
+  if (!hl || !H) return
+  const ranges: Range[] = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = n.textContent ?? ''
+    if (!text.includes('[[')) continue
+    for (const m of text.matchAll(WIKI)) {
+      const r = new Range()
+      r.setStart(n, m.index!)
+      r.setEnd(n, m.index! + m[0].length)
+      ranges.push(r)
+    }
+  }
+  hl.set('wikilink', new H(...ranges))
+}
+
+// Яке посилання під курсором миші?
+function linkAt(x: number, y: number) {
+  const doc = document as Document & { caretRangeFromPoint?(x: number, y: number): Range | null; caretPositionFromPoint?(x: number, y: number): { offsetNode: Node; offset: number } | null }
+  let node: Node | null = null
+  let offset = 0
+  const pos = doc.caretPositionFromPoint?.(x, y)
+  if (pos) ((node = pos.offsetNode), (offset = pos.offset))
+  else {
+    const r = doc.caretRangeFromPoint?.(x, y)
+    if (r) ((node = r.startContainer), (offset = r.startOffset))
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE) return null
+  for (const m of (node.textContent ?? '').matchAll(WIKI)) if (offset >= m.index! && offset <= m.index! + m[0].length) return linkTarget(m[1])
+  return null
+}
+
+export function NoteEditor({ initial, onChange, onOpenLink }: Props) {
+  const ref = useRef<HTMLDivElement>(null)
+  const cb = useRef({ onChange, onOpenLink })
+  cb.current = { onChange, onOpenLink }
+
+  useEffect(() => {
+    const root = ref.current!
+    let timer = 0
+    const rehighlight = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(() => highlightLinks(root), 120)
+    }
+    const crepe = new Crepe({
+      root,
+      defaultValue: initial,
+      features: { [Crepe.Feature.AI]: false, [Crepe.Feature.TopBar]: false },
+      featureConfigs: {
+        [Crepe.Feature.Placeholder]: { text: 'Пишіть тут… або натисніть «/» для блоків', mode: 'block' },
+        [Crepe.Feature.BlockEdit]: {
+          textGroup: {
+            label: 'Текст',
+            text: { label: 'Звичайний текст' },
+            h1: { label: 'Заголовок 1' },
+            h2: { label: 'Заголовок 2' },
+            h3: { label: 'Заголовок 3' },
+            h4: { label: 'Заголовок 4' },
+            h5: { label: 'Заголовок 5' },
+            h6: { label: 'Заголовок 6' },
+            quote: { label: 'Цитата' },
+            divider: { label: 'Розділювач' },
+          },
+          listGroup: { label: 'Списки', bulletList: { label: 'Маркований' }, orderedList: { label: 'Нумерований' }, taskList: { label: 'Завдання' } },
+          advancedGroup: { label: 'Інше', image: { label: 'Зображення' }, codeBlock: { label: 'Код' }, table: { label: 'Таблиця' }, math: { label: 'Формула' } },
+        } as never,
+        [Crepe.Feature.Toolbar]: { boldLabel: 'Жирний', italicLabel: 'Курсив', strikethroughLabel: 'Закреслений', codeLabel: 'Код', linkLabel: 'Посилання', latexLabel: 'Формула' },
+      },
+    })
+    // Списки через «-», як в Obsidian
+    crepe.editor.config((ctx) => ctx.update(remarkStringifyOptionsCtx, (o) => ({ ...o, bullet: '-' as const })))
+    crepe.on((l) =>
+      l.markdownUpdated((_, md, prev) => {
+        if (md !== prev) cb.current.onChange(unescapeWiki(md))
+        rehighlight()
+      }),
+    )
+    const ready = crepe.create().then(() => rehighlight())
+
+    const click = (e: MouseEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const name = linkAt(e.clientX, e.clientY)
+      if (name) {
+        e.preventDefault()
+        cb.current.onOpenLink(name)
+      }
+    }
+    const hover = (e: MouseEvent) => root.classList.toggle('link-hover', (e.ctrlKey || e.metaKey) && !!linkAt(e.clientX, e.clientY))
+    root.addEventListener('mousedown', click, true)
+    root.addEventListener('mousemove', hover)
+    return () => {
+      clearTimeout(timer)
+      root.removeEventListener('mousedown', click, true)
+      root.removeEventListener('mousemove', hover)
+      ready.then(() => crepe.destroy())
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  return <div className="editor" ref={ref} />
+}

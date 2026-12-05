@@ -1,0 +1,214 @@
+// Сховище нотаток ("сейф"): справжня папка на диску (File System Access API)
+// або сховище браузера (IndexedDB), якщо папку відкрити не можна.
+import { createStore, del, entries, get, set } from 'idb-keyval'
+
+export type Entry = { path: string; name: string; kind: 'file' | 'dir'; children?: Entry[] }
+
+export interface Vault {
+  name: string
+  kind: 'fs' | 'idb'
+  tree(): Promise<Entry[]>
+  read(path: string): Promise<string>
+  write(path: string, data: string): Promise<void>
+  mkdir(path: string): Promise<void>
+  remove(path: string): Promise<void>
+  move(from: string, to: string): Promise<void>
+  exists(path: string): Promise<boolean>
+}
+
+const collator = new Intl.Collator('uk', { numeric: true, sensitivity: 'base' })
+export function sortEntries(list: Entry[]) {
+  list.sort((a, b) => (a.kind === b.kind ? collator.compare(a.name, b.name) : a.kind === 'dir' ? -1 : 1))
+  for (const e of list) if (e.children) sortEntries(e.children)
+  return list
+}
+
+const split = (p: string) => p.split('/').filter(Boolean)
+export const baseName = (p: string) => split(p).pop() ?? ''
+export const dirName = (p: string) => split(p).slice(0, -1).join('/')
+export const join = (...parts: string[]) => parts.filter(Boolean).join('/')
+export const isHidden = (name: string) => name.startsWith('.') || name === 'node_modules'
+
+// ---------- Справжня папка на диску ----------
+
+type DirHandle = FileSystemDirectoryHandle & {
+  values(): AsyncIterable<FileSystemDirectoryHandle | FileSystemFileHandle>
+  queryPermission(o: { mode: 'readwrite' }): Promise<PermissionState>
+  requestPermission(o: { mode: 'readwrite' }): Promise<PermissionState>
+}
+
+export class FsVault implements Vault {
+  kind = 'fs' as const
+  constructor(public root: DirHandle) {}
+  get name() {
+    return this.root.name
+  }
+
+  private async dir(path: string, create = false): Promise<DirHandle> {
+    let h = this.root
+    for (const part of split(path)) h = (await h.getDirectoryHandle(part, { create })) as DirHandle
+    return h
+  }
+
+  async tree() {
+    const walk = async (h: DirHandle, prefix: string): Promise<Entry[]> => {
+      const out: Entry[] = []
+      for await (const child of h.values()) {
+        if (isHidden(child.name)) continue
+        const path = join(prefix, child.name)
+        if (child.kind === 'directory') out.push({ path, name: child.name, kind: 'dir', children: await walk(child as DirHandle, path) })
+        else out.push({ path, name: child.name, kind: 'file' })
+      }
+      return out
+    }
+    return sortEntries(await walk(this.root, ''))
+  }
+
+  async read(path: string) {
+    const d = await this.dir(dirName(path))
+    const f = await d.getFileHandle(baseName(path))
+    return (await f.getFile()).text()
+  }
+
+  async write(path: string, data: string) {
+    const d = await this.dir(dirName(path), true)
+    const f = await d.getFileHandle(baseName(path), { create: true })
+    const w = await f.createWritable()
+    await w.write(data)
+    await w.close()
+  }
+
+  async mkdir(path: string) {
+    await this.dir(path, true)
+  }
+
+  async remove(path: string) {
+    const d = await this.dir(dirName(path))
+    await d.removeEntry(baseName(path), { recursive: true })
+  }
+
+  async exists(path: string) {
+    try {
+      const d = await this.dir(dirName(path))
+      const name = baseName(path)
+      for await (const c of (d as DirHandle).values()) if (c.name === name) return true
+    } catch {
+      /* немає батьківської папки */
+    }
+    return false
+  }
+
+  async move(from: string, to: string) {
+    const copy = async (src: string, dst: string) => {
+      const parent = await this.dir(dirName(src))
+      let isDir = false
+      try {
+        await parent.getDirectoryHandle(baseName(src))
+        isDir = true
+      } catch {
+        /* це файл */
+      }
+      if (!isDir) return this.write(dst, await this.read(src))
+      await this.mkdir(dst)
+      for await (const c of (await this.dir(src)).values()) await copy(join(src, c.name), join(dst, c.name))
+    }
+    await copy(from, to)
+    await this.remove(from)
+  }
+}
+
+// ---------- Сховище браузера ----------
+
+type Rec = { kind: 'file' | 'dir'; data?: string }
+
+export class IdbVault implements Vault {
+  kind = 'idb' as const
+  name = 'Бедрок (у браузері)'
+  private store = createStore('bedrock-vault', 'files')
+
+  async tree() {
+    const all = (await entries<string, Rec>(this.store)) as [string, Rec][]
+    const root: Entry[] = []
+    const dirs = new Map<string, Entry>()
+    const ensureDir = (path: string): Entry[] => {
+      if (!path) return root
+      let d = dirs.get(path)
+      if (!d) {
+        d = { path, name: baseName(path), kind: 'dir', children: [] }
+        dirs.set(path, d)
+        ensureDir(dirName(path)).push(d)
+      }
+      return d.children!
+    }
+    for (const [path, rec] of all) {
+      if (rec.kind === 'dir') ensureDir(path)
+      else ensureDir(dirName(path)).push({ path, name: baseName(path), kind: 'file' })
+    }
+    return sortEntries(root)
+  }
+
+  async read(path: string) {
+    const rec = await get<Rec>(path, this.store)
+    if (!rec || rec.kind !== 'file') throw new Error('Файл не знайдено: ' + path)
+    return rec.data ?? ''
+  }
+
+  async write(path: string, data: string) {
+    await set(path, { kind: 'file', data } satisfies Rec, this.store)
+  }
+
+  async mkdir(path: string) {
+    await set(path, { kind: 'dir' } satisfies Rec, this.store)
+  }
+
+  private async under(path: string) {
+    const keys = ((await entries<string, Rec>(this.store)) as [string, Rec][]).map(([k]) => k)
+    return keys.filter((k) => k === path || k.startsWith(path + '/'))
+  }
+
+  async remove(path: string) {
+    for (const k of await this.under(path)) await del(k, this.store)
+  }
+
+  async exists(path: string) {
+    return (await get(path, this.store)) !== undefined
+  }
+
+  async move(from: string, to: string) {
+    for (const k of await this.under(from)) {
+      const rec = await get<Rec>(k, this.store)
+      await set(to + k.slice(from.length), rec, this.store)
+      await del(k, this.store)
+    }
+  }
+}
+
+// ---------- Запам'ятати останній сейф ----------
+
+const meta = createStore('bedrock-meta', 'meta')
+export const rememberVault = (v: Vault) => set('last', v.kind === 'fs' ? { kind: 'fs', handle: (v as FsVault).root } : { kind: 'idb' }, meta)
+export const forgetVault = () => del('last', meta)
+export async function lastVault(): Promise<{ kind: 'fs'; handle: DirHandle } | { kind: 'idb' } | undefined> {
+  return get('last', meta)
+}
+
+export const canOpenFolders = () => 'showDirectoryPicker' in window
+
+export async function pickFolder(): Promise<FsVault> {
+  const handle = await (window as unknown as { showDirectoryPicker(o: object): Promise<DirHandle> }).showDirectoryPicker({ mode: 'readwrite', id: 'bedrock' })
+  return new FsVault(handle)
+}
+
+export async function reopenFolder(handle: DirHandle): Promise<FsVault | null> {
+  let perm = await handle.queryPermission({ mode: 'readwrite' })
+  if (perm !== 'granted') perm = await handle.requestPermission({ mode: 'readwrite' })
+  return perm === 'granted' ? new FsVault(handle) : null
+}
+
+// Знайти вільну назву: «Нова нотатка.md», «Нова нотатка 2.md»…
+export async function freeName(v: Vault, dir: string, stem: string, ext: string) {
+  for (let i = 1; ; i++) {
+    const path = join(dir, (i === 1 ? stem : `${stem} ${i}`) + ext)
+    if (!(await v.exists(path))) return path
+  }
+}
