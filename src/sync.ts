@@ -13,7 +13,7 @@ import { baseName, dirName, freeName, type Entry, type Vault } from './vault'
 export const MIST_URL = ((import.meta.env.VITE_MIST_URL as string | undefined) || 'https://mistapologetics.com').replace(/\/+$/, '')
 const TOKEN_KEY = 'bedrock.token'
 
-export type Account = { name: string; username: string | null; avatar: string | null }
+export type Account = { name: string; username: string | null; avatar: string | null; usage?: { bytes: number; limit: number } }
 export type CloudVault = { id: number; name: string; files: number; updatedAt: string }
 export type Link = { vaultId: number; vaultName: string; lastRev: number; synced: Record<string, string>; lastSync?: number }
 type ServerFile = { path: string; content: string | null; hash: string | null; rev: number; deleted: boolean }
@@ -64,7 +64,7 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
   return data as T
 }
 
-export const fetchAccount = () => api<{ user: Account }>('/api/bedrock/me').then((r) => r.user)
+export const fetchAccount = () => api<{ user: Account; usage?: Account['usage'] }>('/api/bedrock/me').then((r) => ({ ...r.user, usage: r.usage }))
 export const listVaults = () => api<{ vaults: CloudVault[] }>('/api/bedrock/vaults').then((r) => r.vaults)
 export const createVault = (name: string) => api<{ vault: CloudVault }>('/api/bedrock/vaults', { method: 'POST', body: { name } }).then((r) => r.vault)
 export async function signOut() {

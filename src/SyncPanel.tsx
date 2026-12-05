@@ -32,6 +32,8 @@ const files = (n: number) => {
   return `${n} ${d === 1 && h !== 11 ? 'файл' : d >= 2 && d <= 4 && (h < 12 || h > 14) ? 'файли' : 'файлів'}`
 }
 
+const mb = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} КБ` : `${(b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0).replace('.', ',')} МБ`)
+
 const ago = (t?: number) => {
   if (!t) return 'ще не було'
   const s = Math.round((Date.now() - t) / 1000)
@@ -157,6 +159,16 @@ export function SyncPanel(p: Props) {
                 <b>{ago(p.link.lastSync)}</b>
               </div>
             </div>
+            {p.account?.usage && (
+              <div className="sync-usage" title="Скільки місця займають ваші нотатки в хмарі МІСТ">
+                <div>
+                  <i style={{ width: `${Math.max(1, Math.min(100, (p.account.usage.bytes / p.account.usage.limit) * 100))}%` }} />
+                </div>
+                <span className="small muted">
+                  У хмарі: {mb(p.account.usage.bytes)} з {mb(p.account.usage.limit)}
+                </span>
+              </div>
+            )}
             {p.error && p.status === 'error' && <p className="sync-error">{p.error}</p>}
             <div className="sync-actions">
               <button className="btn primary" disabled={p.status === 'syncing'} onClick={p.onSyncNow}>

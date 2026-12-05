@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { seeded } from './strata'
-import { TEMPLATES, type Template } from './templates'
-import { baseName } from './vault'
 
 // ---------- Тема: як у пристрої, або вибрана вручну ----------
 
@@ -72,26 +71,72 @@ export function Logo({ size = 28 }: { size?: number }) {
   )
 }
 
-// ---------- Вікна ----------
+// ---------- Шторки ----------
+// Одне вікно для всього: на телефоні виїжджає знизу (тягни вниз — закриється), на комп'ютері — по центру або зліва.
 
 export const badName = (n: string) => !n.trim() || /[\\/:*?"<>|]/.test(n)
 
-export function Modal({ onClose, children, wide }: { onClose(): void; children: React.ReactNode; wide?: boolean }) {
+type SheetProps = { onClose(): void; children: React.ReactNode; title?: React.ReactNode; side?: 'center' | 'left'; wide?: boolean; className?: string }
+
+export function Sheet({ onClose, children, title, side = 'center', wide, className = '' }: SheetProps) {
+  const ref = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ y: number; dy: number } | null>(null)
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && (e.stopPropagation(), onClose())
+    window.addEventListener('keydown', esc, true)
+    return () => window.removeEventListener('keydown', esc, true)
+  }, [onClose])
+  const start = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse') return
+    drag.current = { y: e.clientY, dy: 0 }
+  }
+  const move = (e: React.PointerEvent) => {
+    if (!drag.current || !ref.current) return
+    drag.current.dy = Math.max(0, e.clientY - drag.current.y)
+    ref.current.style.transform = `translateY(${drag.current.dy}px)`
+    ref.current.style.transition = 'none'
+  }
+  const end = () => {
+    if (!drag.current || !ref.current) return
+    const far = drag.current.dy > 90
+    ref.current.style.transition = ''
+    ref.current.style.transform = ''
+    drag.current = null
+    if (far) onClose()
+  }
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`}>{children}</div>
+    <div className={`scrim ${side}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} className={`sheet ${side} ${wide ? 'wide' : ''} ${className}`} role="dialog" aria-modal>
+        <div className="grip" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+          <i />
+        </div>
+        {title !== undefined && (
+          <header className="sheet-head" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+            <h3>{title}</h3>
+            <button className="icon" aria-label="Закрити" onClick={onClose}>
+              <X size={18} />
+            </button>
+          </header>
+        )}
+        {children}
+      </div>
     </div>
   )
 }
+
+export const Modal = ({ onClose, children, wide }: { onClose(): void; children: React.ReactNode; wide?: boolean }) => (
+  <Sheet onClose={onClose} wide={wide}>
+    <div className="sheet-body">{children}</div>
+  </Sheet>
+)
 
 export function NameDialog({ title, value, onSubmit, onClose }: { title: string; value: string; onSubmit(v: string): void; onClose(): void }) {
   const [v, setV] = useState(value)
   const ok = !badName(v)
   return (
-    <Modal onClose={onClose}>
-      <h3>{title}</h3>
-      <form onSubmit={(e) => (e.preventDefault(), ok && (onSubmit(v.trim()), onClose()))}>
-        <input className="field" autoFocus value={v} onFocus={(e) => e.target.select()} onChange={(e) => setV(e.target.value)} />
+    <Sheet onClose={onClose} title={title}>
+      <form className="sheet-body" onSubmit={(e) => (e.preventDefault(), ok && (onSubmit(v.trim()), onClose()))}>
+        <input className="field big" autoFocus value={v} onFocus={(e) => e.target.select()} onChange={(e) => setV(e.target.value)} />
         <div className="row">
           <button type="button" className="btn ghost" onClick={onClose}>
             Скасувати
@@ -101,40 +146,20 @@ export function NameDialog({ title, value, onSubmit, onClose }: { title: string;
           </button>
         </div>
       </form>
-    </Modal>
+    </Sheet>
   )
 }
 
-export function NewNoteDialog({ dir, template, onCreate, onClose }: { dir: string; template?: Template; onCreate(name: string, t: Template): void; onClose(): void }) {
-  const [name, setName] = useState('')
-  const [tpl, setTpl] = useState(template ?? TEMPLATES[0])
-  const ok = !badName(name)
-  return (
-    <Modal onClose={onClose} wide>
-      <h3>
-        Нова нотатка{dir && <span className="muted"> · {baseName(dir)}</span>}
-      </h3>
-      <form onSubmit={(e) => (e.preventDefault(), ok && (onCreate(name.trim(), tpl), onClose()))}>
-        <input className="field big" autoFocus placeholder="Назва, наприклад «Даниїла 7»" value={name} onChange={(e) => setName(e.target.value)} />
-        <div className="templates">
-          {TEMPLATES.map((t) => (
-            <button type="button" key={t.id} className={`tpl ${t.id === tpl.id ? 'on' : ''}`} onClick={() => setTpl(t)}>
-              <b>{t.name}</b>
-              <span>{t.hint}</span>
-            </button>
-          ))}
-        </div>
-        <div className="row">
-          <button type="button" className="btn ghost" onClick={onClose}>
-            Скасувати
-          </button>
-          <button className="btn primary" disabled={!ok}>
-            Створити
-          </button>
-        </div>
-      </form>
-    </Modal>
-  )
+/** Чи вузький екран (телефон). */
+export function useMedia(q: string) {
+  const [m, setM] = useState(() => matchMedia(q).matches)
+  useEffect(() => {
+    const mq = matchMedia(q)
+    const on = () => setM(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [q])
+  return m
 }
 
 export const Kbd = ({ children }: { children: React.ReactNode }) => <kbd className="kbd">{children}</kbd>

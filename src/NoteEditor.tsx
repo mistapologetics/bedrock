@@ -5,7 +5,7 @@ import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 import { linkTarget, unescapeWiki } from './md'
 
-type Props = { initial: string; onChange(md: string): void; onOpenLink(name: string): void }
+type Props = { initial: string; onChange(md: string): void; onOpenLink(name: string): void; onCaretLink?(name: string | null): void }
 
 const WIKI = /\[\[([^\]\n]+?)\]\]/g
 
@@ -45,10 +45,19 @@ function linkAt(x: number, y: number) {
   return null
 }
 
-export function NoteEditor({ initial, onChange, onOpenLink }: Props) {
+// Посилання, у якому стоїть курсор (для кнопки «Відкрити» — на телефоні Ctrl+клік немає).
+function linkAtCaret(root: HTMLElement) {
+  const sel = getSelection()
+  const node = sel?.anchorNode
+  if (!sel?.isCollapsed || !node || node.nodeType !== Node.TEXT_NODE || !root.contains(node)) return null
+  for (const m of (node.textContent ?? '').matchAll(WIKI)) if (sel.anchorOffset > m.index! && sel.anchorOffset < m.index! + m[0].length) return linkTarget(m[1])
+  return null
+}
+
+export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink }: Props) {
   const ref = useRef<HTMLDivElement>(null)
-  const cb = useRef({ onChange, onOpenLink })
-  cb.current = { onChange, onOpenLink }
+  const cb = useRef({ onChange, onOpenLink, onCaretLink })
+  cb.current = { onChange, onOpenLink, onCaretLink }
 
   useEffect(() => {
     const root = ref.current!
@@ -101,10 +110,18 @@ export function NoteEditor({ initial, onChange, onOpenLink }: Props) {
       }
     }
     const hover = (e: MouseEvent) => root.classList.toggle('link-hover', (e.ctrlKey || e.metaKey) && !!linkAt(e.clientX, e.clientY))
+    let caret: string | null = null
+    const onSel = () => {
+      const name = linkAtCaret(root)
+      if (name !== caret) cb.current.onCaretLink?.((caret = name))
+    }
     root.addEventListener('mousedown', click, true)
     root.addEventListener('mousemove', hover)
+    document.addEventListener('selectionchange', onSel)
     return () => {
       clearTimeout(timer)
+      document.removeEventListener('selectionchange', onSel)
+      cb.current.onCaretLink?.(null)
       root.removeEventListener('mousedown', click, true)
       root.removeEventListener('mousemove', hover)
       ready.then(() => crepe.destroy())

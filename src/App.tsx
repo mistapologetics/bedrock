@@ -1,55 +1,70 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowRight,
+  ArrowUpRight,
   Cloud,
   CloudOff,
-  Command as CommandIcon,
+  Ellipsis,
   FilePlus,
-  FolderPlus,
+  FolderInput,
   HardDrive,
-  Hash,
   House,
-  Link2,
+  Layers,
   ListTree,
   LogOut,
   Maximize2,
   Minimize2,
   Monitor,
   Moon,
-  PanelLeft,
-  PanelRight,
+  Pencil,
   PenTool,
+  Plus,
   RefreshCw,
-  Search,
+  Search as SearchIcon,
   Sun,
+  Trash2,
   Undo2,
-  X,
 } from 'lucide-react'
 import { baseName, canOpenFolders, dirName, forgetVault, freeName, IdbVault, join, lastVault, pickFolder, rememberVault, reopenFolder, type Entry, type Vault } from './vault'
 import { DRAW_EXT, headings, isDrawing, isNote, linksTo, NOTE_EXT, outgoing, renameLinks, resolve, snippet, stem, tags } from './md'
 import { fill, STARTER_FOLDERS, TEMPLATES, WELCOME, type Template } from './templates'
-import { layerOf, mineralOf, mineralStyle, MINERALS, setMineral } from './strata'
-import { badName, Logo, NameDialog, NewNoteDialog, Strata, THEME_NAMES, useTheme } from './ui'
-import { FileTree } from './Sidebar'
+import { layerOf, mineralOf, mineralStyle, MINERALS, setMineral, type Mineral } from './strata'
+import { Logo, NameDialog, Sheet, Strata, THEME_NAMES, useMedia, useTheme, type ThemePref } from './ui'
+import { Navigator, revealInNav } from './Navigator'
 import { NoteEditor } from './NoteEditor'
 import { Home } from './Home'
-import { Palette, type Command } from './Palette'
+import { Search, type Command } from './Search'
+import { CreateSheet, type Kind } from './Create'
 import { captureToken, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
 import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
 
 const DrawingView = lazy(() => import('./DrawingView'))
 
-type Dialog = { type: 'name'; title: string; value: string; onSubmit(v: string): void } | { type: 'note'; dir: string; template?: Template } | { type: 'palette' } | { type: 'sync' }
+type Panel =
+  | { type: 'nav' }
+  | { type: 'search'; q?: string }
+  | { type: 'create'; dir: string; kind?: Kind; template?: Template }
+  | { type: 'more' }
+  | { type: 'sync' }
+  | { type: 'links' }
+  | { type: 'item'; path: string; isDir: boolean }
+  | { type: 'move'; path: string }
+  | { type: 'name'; title: string; value: string; onSubmit(v: string): void }
 
 const flatFiles = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? flatFiles(e.children ?? []) : [e.path]))
+const flatDirs = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? [e.path, ...flatDirs(e.children ?? [])] : []))
 const useStored = (key: string, init: boolean) => {
   const [v, setV] = useState(() => (localStorage.getItem(key) ?? String(init)) === 'true')
   useEffect(() => localStorage.setItem(key, String(v)), [key, v])
   return [v, setV] as const
 }
 const words = (md: string) => (md.replace(/[#>*_`[\]|-]/g, ' ').match(/[\p{L}\p{N}’']+/gu) ?? []).length
+const pad = (n: number) => String(n).padStart(2, '0')
+const DAILY_DIR = 'Щоденник'
 
 export default function App() {
   const theme = useTheme()
+  const wide = useMedia('(min-width: 1100px)')
   const [vault, setVault] = useState<Vault | null>(null)
   const [last, setLast] = useState<Awaited<ReturnType<typeof lastVault>>>()
   const [tree, setTree] = useState<Entry[]>([])
@@ -57,18 +72,18 @@ export default function App() {
   const [current, setCurrent] = useState<string | null>(null)
   const [content, setContent] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
-  const [selectedDir, setSelectedDir] = useState('')
-  const [dialog, setDialog] = useState<Dialog | null>(null)
-  const [query, setQuery] = useState('')
+  const [panel, setPanel] = useState<Panel | null>(null)
   const [status, setStatus] = useState<'saved' | 'saving' | 'error'>('saved')
   const [recent, setRecent] = useState<string[]>([])
-  const [sideOpen, setSideOpen] = useStored('bedrock.side', true)
-  const [inspOpen, setInspOpen] = useStored('bedrock.insp', true)
+  const [pinned, setPinned] = useStored('bedrock.pin', false)
   const [focus, setFocus] = useState(false)
+  const [typing, setTyping] = useState(false)
+  const [caretLink, setCaretLink] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ text: string; open?: string } | null>(null)
   const [, repaint] = useState(0)
-  const searchRef = useRef<HTMLInputElement>(null)
   const pending = useRef<{ path: string; data: string } | null>(null)
   const timer = useRef(0)
+  const toastTimer = useRef(0)
 
   // синхронізація
   const justConnected = useRef(captureToken())
@@ -89,6 +104,8 @@ export default function App() {
   }
 
   const files = useMemo(() => flatFiles(tree), [tree])
+  const dirs = useMemo(() => flatDirs(tree), [tree])
+  const close = useCallback(() => setPanel(null), [])
 
   useEffect(() => {
     lastVault().then(async (l) => {
@@ -101,6 +118,12 @@ export default function App() {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  const say = (text: string, open?: string) => {
+    clearTimeout(toastTimer.current)
+    setToast({ text, open })
+    toastTimer.current = window.setTimeout(() => setToast(null), 4000)
+  }
 
   // ---------- Збереження ----------
 
@@ -117,6 +140,7 @@ export default function App() {
       console.error(e)
       setStatus('error')
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault])
 
   const change = (data: string) => {
@@ -152,6 +176,8 @@ export default function App() {
 
   async function openVault(v: Vault) {
     await rememberVault(v)
+    // нотатки в сховищі браузера: просимо браузер не видаляти їх самостійно (при нестачі місця чи «давно не заходили»)
+    if (v.kind === 'idb') navigator.storage?.persisted?.().then((ok) => ok || navigator.storage.persist()).catch(() => {})
     setVault(v)
     let t = await load(v)
     if (!t.length) {
@@ -205,6 +231,7 @@ export default function App() {
           else (setContent(text), setVersion((x) => x + 1))
         }
       }
+      if (report.conflicts.length) say(`Нотатку змінили на двох пристроях — збережено обидві версії (${report.conflicts.length})`, report.conflicts[0])
     } catch (e) {
       const err = e instanceof SyncError ? e : new SyncError('server', (e as Error).message)
       if (err.kind === 'offline') setSync('offline')
@@ -221,12 +248,12 @@ export default function App() {
     fetchAccount()
       .then(setAccount)
       .catch((e) => e instanceof SyncError && e.kind === 'auth' && setToken(null))
-  }, [token])
+  }, [token, link?.lastSync])
 
   useEffect(() => {
     setLink(null)
     if (vault) getLink(vault.name).then((l) => live.current.vault === vault && setLink(l ?? null))
-    if (vault && justConnected.current) (justConnected.current = false), setDialog({ type: 'sync' })
+    if (vault && justConnected.current) (justConnected.current = false), setPanel({ type: 'sync' })
   }, [vault])
 
   const linkedId = link?.vaultId
@@ -279,7 +306,8 @@ export default function App() {
     setCurrent(path)
     setContent(text)
     setVersion((x) => x + 1)
-    setSelectedDir(dirName(path))
+    setPanel(null)
+    revealInNav(path)
     localStorage.setItem(`bedrock.last:${v.name}`, path)
     setRecent((r) => {
       const next = [path, ...r.filter((x) => x !== path)].slice(0, 20)
@@ -291,6 +319,8 @@ export default function App() {
   async function goHome() {
     await flush()
     setCurrent(null)
+    setPanel(null)
+    setFocus(false)
     if (vault) localStorage.removeItem(`bedrock.last:${vault.name}`)
   }
 
@@ -303,42 +333,27 @@ export default function App() {
     syncSoon()
   }
 
-  function createDrawing() {
+  async function create(kind: Kind, dir: string, name: string, t: Template) {
     if (!vault) return
-    const dir = selectedDir || (files.some((f) => f.startsWith('Малюнки/')) ? 'Малюнки' : '')
-    setDialog({
-      type: 'name',
-      title: 'Новий малюнок',
-      value: 'Схема',
-      onSubmit: async (name) => {
-        const path = await freeName(vault, dir, name, DRAW_EXT)
-        await vault.write(path, JSON.stringify({ type: 'excalidraw', version: 2, source: 'bedrock', elements: [], appState: {}, files: {} }))
-        await load(vault)
-        await openFile(path)
-        syncSoon()
-      },
-    })
-  }
-
-  function createFolder() {
-    if (!vault) return
-    setDialog({
-      type: 'name',
-      title: selectedDir ? `Нова папка в «${baseName(selectedDir)}»` : 'Новий пласт (папка верхнього рівня)',
-      value: '',
-      onSubmit: async (name) => {
-        const path = join(selectedDir, name)
-        await vault.mkdir(path)
-        await load(vault)
-        setSelectedDir(path)
-      },
-    })
+    if (kind === 'note') return createNote(dir, name, t)
+    if (kind === 'drawing') {
+      const path = await freeName(vault, dir, name, DRAW_EXT)
+      await vault.write(path, JSON.stringify({ type: 'excalidraw', version: 2, source: 'bedrock', elements: [], appState: {}, files: {} }))
+      await load(vault)
+      await openFile(path)
+      return syncSoon()
+    }
+    const path = join(dir, name)
+    if (await vault.exists(path)) return say('Тут уже є папка з такою назвою')
+    await vault.mkdir(path)
+    revealInNav(path + '/x')
+    await load(vault)
+    say(dir ? `Папку «${name}» створено` : `Пласт «${name}» створено`)
   }
 
   async function createStarter() {
     if (!vault) return
     for (const f of STARTER_FOLDERS) await vault.mkdir(f)
-    // Різні кольори для стартових пластів
     const picks = ['lapis', 'malachite', 'ochre', 'amethyst', 'amber'] as const
     STARTER_FOLDERS.map(layerOf)
       .filter((l, i, a) => a.indexOf(l) === i)
@@ -346,17 +361,26 @@ export default function App() {
     await load(vault)
   }
 
-  function recolor(layer: string) {
-    const ids = MINERALS.map((m) => m.id)
-    const now = mineralOf(layer + '/')
-    setMineral(layer, ids[(ids.indexOf(now as (typeof ids)[number]) + 1) % ids.length])
-    repaint((x) => x + 1)
+  // Швидкий запис з огляду: додається рядком у нотатку дня «Щоденник/РРРР-ММ-ДД».
+  async function capture(text: string) {
+    if (!vault) return
+    const d = new Date()
+    const path = `${DAILY_DIR}/${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}${NOTE_EXT}`
+    if (path === current) await flush()
+    const old = await vault.read(path).catch(() => null)
+    if (old === null) await vault.mkdir(DAILY_DIR).catch(() => {})
+    const base = old ?? fill(TEMPLATES.find((t) => t.id === 'daily')!, stem(path))
+    const line = `- ${pad(d.getHours())}:${pad(d.getMinutes())} — ${text.replace(/\n+/g, ' ')}`
+    await vault.write(path, base.replace(/\s*$/, '') + '\n\n' + line + '\n')
+    await load(vault)
+    say('Записано в щоденник', path)
+    syncSoon()
   }
 
   // Перенести/перейменувати й оновити [[посилання]] в інших нотатках.
   async function move(from: string, to: string) {
     if (!vault || from === to) return
-    if (await vault.exists(to)) return alert('Тут уже є файл або папка з такою назвою.')
+    if (await vault.exists(to)) return say('Тут уже є файл або папка з такою назвою')
     await flush()
     await vault.move(from, to)
     const oldName = stem(from)
@@ -376,7 +400,7 @@ export default function App() {
   function rename(path: string) {
     const isFile = files.includes(path)
     const ext = isFile ? (isDrawing(path) ? DRAW_EXT : isNote(path) ? NOTE_EXT : '') : ''
-    setDialog({ type: 'name', title: 'Нова назва', value: isFile ? stem(path) : baseName(path), onSubmit: (name) => move(path, join(dirName(path), name + ext)) })
+    setPanel({ type: 'name', title: 'Нова назва', value: isFile ? stem(path) : baseName(path), onSubmit: (name) => move(path, join(dirName(path), name + ext)) })
   }
 
   async function remove(path: string) {
@@ -387,6 +411,7 @@ export default function App() {
     await vault.remove(path)
     await load(vault)
     if (current && (current === path || current.startsWith(path + '/'))) setCurrent(null)
+    setPanel(null)
     syncSoon()
   }
 
@@ -397,27 +422,45 @@ export default function App() {
     await createNote(current ? dirName(current) : '', name, TEMPLATES[0])
   }
 
-  const newNote = (dir = selectedDir, template?: Template) => setDialog({ type: 'note', dir, template })
+  const here = current ? dirName(current) : ''
+  const newHere = (dir = here, template?: Template, kind?: Kind) => setPanel({ type: 'create', dir, template, kind })
+  const openNav = () => (wide && pinned ? setPinned(false) : setPanel({ type: 'nav' }))
   const toggleFocus = () => setFocus((f) => !f)
 
-  // ---------- Клавіші ----------
+  // ---------- Клавіші й «пишу — сховай панель» ----------
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!vault) return
-      if (e.key === 'Escape' && focus && !dialog) return setFocus(false)
-      if (e.altKey && !e.ctrlKey && e.code === 'KeyN') return (e.preventDefault(), newNote())
-      if (!(e.ctrlKey || e.metaKey)) return
+      if (e.key === 'Escape' && focus && !panel) return setFocus(false)
+      if (e.altKey && !e.ctrlKey && e.code === 'KeyN') return (e.preventDefault(), newHere())
+      if (!(e.ctrlKey || e.metaKey)) {
+        if (!e.altKey && e.key.length === 1 && (e.target as HTMLElement).closest?.('.editor')) setTyping(true)
+        return
+      }
       const c = e.code
-      if ((c === 'KeyK' || c === 'KeyP' || c === 'KeyO') && !e.shiftKey) (e.preventDefault(), setDialog({ type: 'palette' }))
-      else if (c === 'KeyF' && e.shiftKey) (e.preventDefault(), setSideOpen(true), setFocus(false), setTimeout(() => searchRef.current?.focus()))
+      if ((c === 'KeyK' || c === 'KeyP' || c === 'KeyO') && !e.shiftKey) (e.preventDefault(), setPanel({ type: 'search' }))
+      else if (c === 'KeyF' && e.shiftKey) (e.preventDefault(), setPanel({ type: 'search' }))
       else if (c === 'KeyS') (e.preventDefault(), flush())
-      else if (c === 'Backslash') (e.preventDefault(), e.shiftKey ? setInspOpen((v) => !v) : setSideOpen((v) => !v))
+      else if (c === 'Backslash') (e.preventDefault(), openNav())
       else if (c === 'Period') (e.preventDefault(), toggleFocus())
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
+
+  useEffect(() => {
+    // Телефон: поки відкрита клавіатура (фокус у тексті) — нижня панель ховається.
+    const coarse = matchMedia('(pointer: coarse)')
+    const editable = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('.editor, .capture, .field, input, textarea')
+    const fin = (e: FocusEvent) => coarse.matches && editable(e.target) && setTyping(true)
+    const fout = () => coarse.matches && setTimeout(() => !editable(document.activeElement) && setTyping(false), 50)
+    const moved = (e: PointerEvent) => e.pointerType === 'mouse' && setTyping(false)
+    document.addEventListener('focusin', fin)
+    document.addEventListener('focusout', fout)
+    document.addEventListener('pointermove', moved)
+    return () => (document.removeEventListener('focusin', fin), document.removeEventListener('focusout', fout), document.removeEventListener('pointermove', moved))
+  }, [])
 
   // ---------- Похідні дані ----------
 
@@ -427,38 +470,25 @@ export default function App() {
   const noteTags = useMemo(() => tags(noteText), [noteText])
   const wordCount = useMemo(() => words(noteText), [noteText])
   const backlinks = useMemo(() => (current ? [...index].filter(([p, t]) => p !== current && linksTo(t, stem(current))).map(([p]) => p) : []), [index, current])
-  const allTags = useMemo(() => {
-    const c = new Map<string, number>()
-    for (const t of index.values()) for (const tag of tags(t)) c.set(tag, (c.get(tag) ?? 0) + 1)
-    return [...c].sort((a, b) => b[1] - a[1])
-  }, [index])
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return null
-    if (q.startsWith('#')) return [...index].filter(([, t]) => tags(t).includes(q.slice(1))).map(([p]) => ({ path: p, text: '' }))
-    return files
-      .map((p) => ({ path: p, byName: stem(p).toLowerCase().includes(q), text: snippet(index.get(p) ?? '', q) }))
-      .filter((r) => r.byName || r.text)
-      .sort((a, b) => Number(b.byName) - Number(a.byName))
-  }, [query, files, index])
 
-  const jumpTo = (i: number) => document.querySelectorAll('.editor .ProseMirror :is(h1,h2,h3,h4,h5,h6)')[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const jumpTo = (i: number) => {
+    setPanel(null)
+    document.querySelectorAll('.editor .ProseMirror :is(h1,h2,h3,h4,h5,h6)')[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   const ThemeIcon = theme.pref === 'system' ? Monitor : theme.pref === 'light' ? Sun : Moon
 
   const commands: Command[] = [
-    { id: 'new', label: 'Нова нотатка', icon: <FilePlus size={16} />, keys: 'Alt N', run: () => newNote() },
-    { id: 'draw', label: 'Новий малюнок', icon: <PenTool size={16} />, run: createDrawing },
-    { id: 'folder', label: 'Нова папка', icon: <FolderPlus size={16} />, run: createFolder },
-    { id: 'home', label: 'Огляд сейфу', icon: <House size={16} />, run: goHome },
-    { id: 'search', label: 'Пошук по тексту', icon: <Search size={16} />, keys: 'Ctrl Shift F', run: () => (setSideOpen(true), setTimeout(() => searchRef.current?.focus())) },
-    { id: 'focus', label: focus ? 'Вийти з режиму фокусу' : 'Режим фокусу', icon: <Maximize2 size={16} />, keys: 'Ctrl .', run: toggleFocus },
-    { id: 'side', label: sideOpen ? 'Сховати бічну панель' : 'Показати бічну панель', icon: <PanelLeft size={16} />, keys: 'Ctrl \\', run: () => setSideOpen((v) => !v) },
-    { id: 'insp', label: inspOpen ? 'Сховати панель зв’язків' : 'Показати панель зв’язків', icon: <PanelRight size={16} />, keys: 'Ctrl Shift \\', run: () => setInspOpen((v) => !v) },
-    ...(['system', 'light', 'dark'] as const).map((p) => ({ id: 'theme-' + p, label: `Тема: ${THEME_NAMES[p].toLowerCase()}`, icon: p === 'system' ? <Monitor size={16} /> : p === 'light' ? <Sun size={16} /> : <Moon size={16} />, run: () => theme.setPref(p) })),
-    { id: 'sync', label: 'Синхронізація…', icon: <Cloud size={16} />, run: () => setDialog({ type: 'sync' }) },
-    ...(syncState !== 'off' ? [{ id: 'sync-now', label: 'Синхронізувати зараз', icon: <RefreshCw size={16} />, run: () => void runSync.current() }] : []),
-    { id: 'refresh', label: 'Оновити з диска', icon: <RefreshCw size={16} />, run: refresh },
-    { id: 'close', label: 'Закрити сейф', icon: <LogOut size={16} />, run: closeVault },
+    { id: 'new', label: 'Створити нотатку', icon: <FilePlus size={17} />, keys: 'Alt N', run: () => newHere() },
+    { id: 'draw', label: 'Новий малюнок', icon: <PenTool size={17} />, run: () => newHere(here, undefined, 'drawing') },
+    { id: 'folder', label: 'Нова папка або пласт', icon: <Layers size={17} />, run: () => newHere(here, undefined, 'folder') },
+    { id: 'home', label: 'Огляд сейфу', icon: <House size={17} />, run: goHome },
+    { id: 'nav', label: 'Пласти й папки', icon: <ListTree size={17} />, keys: 'Ctrl \\', run: openNav },
+    { id: 'focus', label: focus ? 'Вийти з режиму фокусу' : 'Режим фокусу', icon: <Maximize2 size={17} />, keys: 'Ctrl .', run: toggleFocus },
+    ...(['system', 'light', 'dark'] as const).map((p) => ({ id: 'theme-' + p, label: `Тема: ${THEME_NAMES[p].toLowerCase()}`, icon: p === 'system' ? <Monitor size={17} /> : p === 'light' ? <Sun size={17} /> : <Moon size={17} />, run: () => theme.setPref(p) })),
+    { id: 'sync', label: 'Синхронізація', icon: <Cloud size={17} />, run: () => setPanel({ type: 'sync' }) },
+    ...(syncState !== 'off' ? [{ id: 'sync-now', label: 'Синхронізувати зараз', icon: <RefreshCw size={17} />, run: () => void runSync.current() }] : []),
+    { id: 'refresh', label: 'Перечитати файли', icon: <RefreshCw size={17} />, run: refresh },
+    { id: 'close', label: 'Закрити сейф', icon: <LogOut size={17} />, run: closeVault },
   ]
 
   // ---------- Вхід ----------
@@ -468,7 +498,7 @@ export default function App() {
       <div className="welcome" style={mineralStyle('ochre')}>
         <Strata seed="Бедрок" height={260} layers={9} className="welcome-strata" />
         <div className="welcome-card">
-          <Logo size={64} />
+          <Logo size={56} />
           <h1>Бедрок</h1>
           <p className="lead">Тверда основа для ваших досліджень. Нотатки й малюнки — у звичайних файлах, які належать вам.</p>
           {last?.kind === 'fs' && (
@@ -482,267 +512,356 @@ export default function App() {
               <Undo2 size={18} /> Відкрити «{last.handle.name}»
             </button>
           )}
-          {canOpenFolders() ? (
+          {canOpenFolders() && (
             <button className={`btn big ${last?.kind === 'fs' ? '' : 'primary'}`} onClick={() => pickFolder().then(openVault).catch(() => {})}>
               <HardDrive size={18} /> Відкрити папку на диску
             </button>
-          ) : (
-            <p className="note">Цей браузер не відкриває папки на диску. Для роботи з файлами використовуйте Chrome або Edge.</p>
           )}
-          <button className="btn ghost big" onClick={() => openVault(new IdbVault())}>
+          <button className={`btn big ${canOpenFolders() ? 'ghost' : 'primary'}`} onClick={() => openVault(new IdbVault())}>
             Почати в браузері
           </button>
-          <p className="faint small">Ту саму папку можна відкрити й в Obsidian — файли сумісні.</p>
+          <p className="faint small">{canOpenFolders() ? 'Ту саму папку можна відкрити й в Obsidian — файли сумісні.' : 'Нотатки зберігаються на цьому пристрої. Щоб вони були й на інших — увімкніть синхронізацію.'}</p>
         </div>
       </div>
     )
 
-  const curMineral = current ? mineralOf(current) : 'ochre'
+  const curMineral: Mineral = current ? mineralOf(current) : 'ochre'
   const crumbs = current ? dirName(current).split('/').filter(Boolean) : []
-  const showSide = sideOpen && !focus
-  const showInsp = inspOpen && !focus && !!current && isNote(current)
+  const showPinned = wide && pinned && !focus
+  const itemPanel = panel?.type === 'item' ? panel : null
+  const movePanel = panel?.type === 'move' ? panel : null
+
+  const navPanel = (
+    <Navigator
+      tree={tree}
+      current={current}
+      pinned={pinned}
+      canPin={wide}
+      onOpen={openFile}
+      onNew={(d) => newHere(d)}
+      onNewLayer={() => newHere('', undefined, 'folder')}
+      onMenu={(path, isDir) => setPanel({ type: 'item', path, isDir })}
+      onMove={(from, dir) => move(from, join(dir, baseName(from)))}
+      onPin={() => (setPinned(!pinned), setPanel(null))}
+    />
+  )
+
+  const linksBody = (
+    <div className="sheet-body links">
+      {outline.length > 0 && (
+        <section>
+          <h4>Зміст</h4>
+          {outline.map((h, i) => (
+            <button key={i} className={`toc h${h.level}`} onClick={() => jumpTo(i)}>
+              {h.text}
+            </button>
+          ))}
+        </section>
+      )}
+      <section>
+        <h4>Посилаються сюди · {backlinks.length}</h4>
+        {backlinks.length ? (
+          backlinks.map((p) => (
+            <button key={p} className="backlink" style={mineralStyle(mineralOf(p))} onClick={() => openFile(p)}>
+              <b>{stem(p)}</b>
+              <span>{snippet(index.get(p) ?? '', `[[${stem(current!)}`, 90)}</span>
+            </button>
+          ))
+        ) : (
+          <p className="hint">Ще жодна нотатка не посилається сюди.</p>
+        )}
+      </section>
+      <section>
+        <h4>Посилання звідси · {outLinks.length}</h4>
+        {outLinks.length ? (
+          <div className="chips">
+            {outLinks.map((n) => {
+              const f = resolve(n, files)
+              return (
+                <button key={n} className={`chip ${f ? '' : 'missing'}`} style={mineralStyle(f ? mineralOf(f) : 'granite')} onClick={() => openLink(n)} title={f ? '' : 'Ще не створено — натисніть, щоб створити'}>
+                  <i /> {n}
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <p className="hint">
+            Напишіть <code>[[Назва]]</code>, щоб пов’язати нотатки.
+          </p>
+        )}
+      </section>
+    </div>
+  )
 
   return (
-    <div className={`app ${focus ? 'focus' : ''}`}>
-      {!focus && (
-        <nav className="rail">
-          <button className="rail-logo" title="Огляд" onClick={goHome}>
-            <Logo size={26} />
-          </button>
-          <RailBtn title="Огляд" on={!current} onClick={goHome}>
-            <House size={19} />
-          </RailBtn>
-          <RailBtn title="Дерево нотаток (Ctrl \)" on={sideOpen} onClick={() => setSideOpen(!sideOpen)}>
-            <PanelLeft size={19} />
-          </RailBtn>
-          <RailBtn title="Знайти або виконати (Ctrl K)" onClick={() => setDialog({ type: 'palette' })}>
-            <CommandIcon size={19} />
-          </RailBtn>
-          <div className="rail-sep" />
-          <RailBtn title="Нова нотатка (Alt N)" onClick={() => newNote()}>
-            <FilePlus size={19} />
-          </RailBtn>
-          <RailBtn title="Новий малюнок" onClick={createDrawing}>
-            <PenTool size={19} />
-          </RailBtn>
-          <div className="rail-fill" />
-          <RailBtn title={STATUS_TEXT[syncState]} onClick={() => setDialog({ type: 'sync' })}>
-            {syncState === 'off' ? <CloudOff size={19} /> : <Cloud size={19} />}
-            <i className={`sync-dot ${syncState}`} />
-          </RailBtn>
-          <RailBtn title={`Тема: ${THEME_NAMES[theme.pref]} (натисніть, щоб змінити)`} onClick={theme.cycle}>
-            <ThemeIcon size={19} />
-          </RailBtn>
-          <RailBtn title="Закрити сейф" onClick={closeVault}>
-            <LogOut size={19} />
-          </RailBtn>
-        </nav>
-      )}
+    <div className={`app ${focus ? 'focus' : ''} ${typing ? 'typing' : ''} ${showPinned ? 'pinned' : ''}`} style={mineralStyle(curMineral)}>
+      {showPinned && <aside className="side">{navPanel}</aside>}
 
-      {showSide && (
-        <aside className="sidebar slab">
-          <div className="side-head">
-            <div className="vault">
-              <span className="vault-name">{vault.name}</span>
-              <span className="vault-kind">{vault.kind === 'fs' ? 'папка на диску' : 'у браузері'}</span>
-            </div>
-            <button className="icon" title="Оновити з диска" onClick={refresh}>
-              <RefreshCw size={15} />
+      <main className="main">
+        <header className="bar">
+          {current ? (
+            <button className="crumb" onClick={openNav} title="Пласти й папки">
+              <i />
+              {crumbs.length ? crumbs.join(' / ') : 'Корінь сейфу'}
             </button>
-          </div>
-          <div className="search">
-            <Search size={15} />
-            <input ref={searchRef} placeholder="Пошук або #тег" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQuery('')} />
-            {query && (
-              <button className="icon tiny" onClick={() => setQuery('')}>
-                <X size={13} />
-              </button>
-            )}
-          </div>
-          <div className="side-tools">
-            <button className="chip" onClick={() => newNote()}>
-              <FilePlus size={14} /> Нотатка
-            </button>
-            <button className="chip" onClick={createFolder}>
-              <FolderPlus size={14} /> Папка
-            </button>
-            <button className="chip" onClick={createDrawing}>
-              <PenTool size={14} /> Малюнок
-            </button>
-          </div>
-          {selectedDir && (
-            <div className="target" style={mineralStyle(mineralOf(selectedDir + '/'))}>
-              Створюється в: <b>{selectedDir.split('/').join(' / ')}</b>
-              <button onClick={() => setSelectedDir('')} title="Створювати в корені">
-                <X size={12} />
-              </button>
-            </div>
-          )}
-          {results ? (
-            <div className="results">
-              <div className="side-label">Знайдено · {results.length}</div>
-              {results.map((r) => (
-                <button key={r.path} className={`result ${r.path === current ? 'active' : ''}`} style={mineralStyle(mineralOf(r.path))} onClick={() => openFile(r.path)}>
-                  <b>{stem(r.path)}</b>
-                  {dirName(r.path) && <span className="faint small">{dirName(r.path)}</span>}
-                  {r.text && <span className="small muted">{r.text}</span>}
-                </button>
-              ))}
-              {!results.length && <div className="tree-empty">Нічого не знайдено</div>}
-            </div>
           ) : (
-            <>
-              <div className="side-label">Пласти</div>
-              <FileTree
-                tree={tree}
-                current={current}
-                selectedDir={selectedDir}
-                onOpen={openFile}
-                onSelectDir={setSelectedDir}
-                onRename={rename}
-                onDelete={remove}
-                onMove={(from, dir) => move(from, join(dir, baseName(from)))}
-                onRecolor={recolor}
-              />
-            </>
+            <button className="brand" onClick={() => setPanel({ type: 'more' })}>
+              <Logo size={22} />
+              <span>{vault.name}</span>
+            </button>
           )}
-        </aside>
-      )}
+          <span className="grow" />
+          {current && <span className={`save ${status}`} title={status === 'saved' ? 'Збережено' : status === 'saving' ? 'Зберігаю…' : 'Помилка збереження!'} />}
+          {!current && (
+            <button className={`cloud ${syncState}`} title={STATUS_TEXT[syncState]} onClick={() => setPanel({ type: 'sync' })}>
+              {syncState === 'off' ? <CloudOff size={18} /> : <Cloud size={18} />}
+              <span>{syncState === 'off' ? 'Синхронізація' : account?.name ?? STATUS_TEXT[syncState]}</span>
+            </button>
+          )}
+          {current && isNote(current) && (
+            <button className="icon" title="Зміст і зв’язки" onClick={() => setPanel({ type: 'links' })}>
+              <ListTree size={18} />
+              {backlinks.length > 0 && <b className="badge">{backlinks.length}</b>}
+            </button>
+          )}
+          {current && (
+            <button className="icon" title="Дії з нотаткою" onClick={() => setPanel({ type: 'item', path: current, isDir: false })}>
+              <Ellipsis size={19} />
+            </button>
+          )}
+        </header>
 
-      <main className="main slab" style={mineralStyle(curMineral)}>
         {current && content !== null ? (
-          <>
-            <div className="topbar">
-              <div className="crumbs">
-                {crumbs.length ? (
-                  <>
-                    <span className="layer-chip">{crumbs[0]}</span>
-                    {crumbs.slice(1).map((c, i) => (
-                      <span key={i} className="crumb">
-                        / {c}
-                      </span>
-                    ))}
-                  </>
-                ) : (
-                  <span className="crumb">Корінь сейфу</span>
-                )}
-              </div>
-              <span className={`status ${status}`} title={status === 'saved' ? 'Усе збережено у файл' : ''}>
-                <i /> {status === 'saving' ? 'Зберігаю…' : status === 'error' ? 'Помилка збереження!' : 'Збережено'}
-              </span>
-              {isNote(current) && (
-                <button className={`icon ${showInsp ? 'on' : ''}`} title="Панель зв’язків (Ctrl Shift \)" onClick={() => setInspOpen(!inspOpen)}>
-                  <PanelRight size={16} />
-                </button>
-              )}
-              <button className="icon" title={focus ? 'Вийти з фокусу (Esc)' : 'Режим фокусу (Ctrl .)'} onClick={toggleFocus}>
-                {focus ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-              </button>
-            </div>
-            {isDrawing(current) ? (
+          isDrawing(current) ? (
+            <div className="drawing">
               <Suspense fallback={<div className="empty-state">Завантажуємо полотно…</div>}>
                 <DrawingView key={current + version} initial={content} dark={theme.dark} onChange={change} />
               </Suspense>
-            ) : isNote(current) ? (
-              <div className="doc">
-                <div className="cover">
-                  <Strata seed={current} height={110} />
+            </div>
+          ) : isNote(current) ? (
+            <div className="doc">
+              <div className="doc-head">
+                <TitleInput key={current} value={stem(current)} onRename={(name) => move(current, join(dirName(current), name + NOTE_EXT))} />
+                <span className="doc-mark" aria-hidden />
+                <div className="doc-meta">
+                  <span>{wordCount ? `${wordCount} слів` : 'Порожня'}</span>
+                  {wordCount > 150 && <span>~{Math.round(wordCount / 180) || 1} хв</span>}
+                  {noteTags.map((t) => (
+                    <button key={t} className="tag" onClick={() => setPanel({ type: 'search', q: '#' + t })}>
+                      #{t}
+                    </button>
+                  ))}
                 </div>
-                <div className="doc-head">
-                  <TitleInput key={current} value={stem(current)} onRename={(name) => move(current, join(dirName(current), name + NOTE_EXT))} />
-                  <div className="doc-meta">
-                    <span>{wordCount} слів</span>
-                    {wordCount > 0 && <span>~{Math.max(1, Math.round(wordCount / 180))} хв читання</span>}
-                    {backlinks.length > 0 && <span>{backlinks.length} посилань сюди</span>}
-                    {noteTags.map((t) => (
-                      <button key={t} className="tag" onClick={() => (setQuery('#' + t), setSideOpen(true), setFocus(false))}>
-                        #{t}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <NoteEditor key={current + version} initial={content} onChange={change} onOpenLink={openLink} />
               </div>
-            ) : (
-              <div className="empty-state">Цей тип файлу Бедрок поки не відкриває.</div>
-            )}
-          </>
+              <NoteEditor key={current + version} initial={content} onChange={change} onOpenLink={openLink} onCaretLink={setCaretLink} />
+              {(backlinks.length > 0 || outLinks.length > 0) && (
+                <footer className="doc-links">
+                  {backlinks.length > 0 && (
+                    <section>
+                      <h4>Посилаються сюди</h4>
+                      <div className="backlinks">
+                        {backlinks.map((p) => (
+                          <button key={p} className="backlink" style={mineralStyle(mineralOf(p))} onClick={() => openFile(p)}>
+                            <b>{stem(p)}</b>
+                            <span>{snippet(index.get(p) ?? '', `[[${stem(current)}`, 90)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {outLinks.length > 0 && (
+                    <section>
+                      <h4>Посилання звідси</h4>
+                      <div className="chips">
+                        {outLinks.map((n) => {
+                          const f = resolve(n, files)
+                          return (
+                            <button key={n} className={`chip ${f ? '' : 'missing'}`} style={mineralStyle(f ? mineralOf(f) : 'granite')} onClick={() => openLink(n)}>
+                              <i /> {n}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  )}
+                </footer>
+              )}
+            </div>
+          ) : (
+            <div className="empty-state">Цей тип файлу Бедрок поки не відкриває.</div>
+          )
         ) : (
-          <Home
-            vaultName={vault.name}
-            tree={tree}
-            files={files}
-            index={index}
-            recent={recent}
-            onOpen={openFile}
-            onPalette={() => setDialog({ type: 'palette' })}
-            onNewNote={(dir, t) => newNote(dir, t)}
-            onStarter={createStarter}
-            onSelectDir={(d) => (setSelectedDir(d), setSideOpen(true))}
-          />
+          <div className="doc">
+            <Home
+              tree={tree}
+              files={files}
+              index={index}
+              recent={recent}
+              onOpen={openFile}
+              onSearch={(q) => setPanel({ type: 'search', q })}
+              onNew={(dir, t) => newHere(dir, t)}
+              onLayer={(d) => (revealInNav(d + '/x'), openNav())}
+              onStarter={createStarter}
+              onCapture={capture}
+            />
+          </div>
         )}
       </main>
 
-      {showInsp && (
-        <aside className="inspector slab" style={mineralStyle(curMineral)}>
-          <Section icon={<ListTree size={14} />} title="Зміст">
-            {outline.length ? (
-              outline.map((h, i) => (
-                <button key={i} className={`plink h${h.level}`} style={{ paddingLeft: 10 + (h.level - 1) * 12 }} onClick={() => jumpTo(i)}>
-                  {h.text}
-                </button>
-              ))
-            ) : (
-              <p className="hint">Додайте заголовки — тут з’явиться зміст.</p>
-            )}
-          </Section>
-          <Section icon={<Link2 size={14} />} title="Посилання сюди" count={backlinks.length}>
-            {backlinks.length ? (
-              backlinks.map((p) => (
-                <button key={p} className="plink card" style={mineralStyle(mineralOf(p))} onClick={() => openFile(p)}>
-                  <b>{stem(p)}</b>
-                  <span>{snippet(index.get(p) ?? '', `[[${stem(current!)}`, 80)}</span>
-                </button>
-              ))
-            ) : (
-              <p className="hint">Ще ніхто не посилається на цю нотатку.</p>
-            )}
-          </Section>
-          <Section icon={<Link2 size={14} />} title="Посилання звідси" count={outLinks.length}>
-            {outLinks.length ? (
-              outLinks.map((n) => {
-                const f = resolve(n, files)
-                return (
-                  <button key={n} className={`plink ${f ? '' : 'missing'}`} style={f ? mineralStyle(mineralOf(f)) : undefined} onClick={() => openLink(n)} title={f ? '' : 'Ще не створено — клік створить нотатку'}>
-                    <span className="dot" /> {n}
-                  </button>
-                )
-              })
-            ) : (
-              <p className="hint">
-                Напишіть <code>[[Назва]]</code>, щоб пов’язати нотатки.
-              </p>
-            )}
-          </Section>
-          <Section icon={<Hash size={14} />} title="Теги сейфу">
-            <div className="tags">
-              {allTags.length ? (
-                allTags.map(([t, n]) => (
-                  <button key={t} className={`tag ${noteTags.includes(t) ? 'on' : ''}`} onClick={() => (setQuery('#' + t), setSideOpen(true))}>
-                    #{t} <span>{n}</span>
-                  </button>
-                ))
-              ) : (
-                <p className="hint">Теги пишуться як #пророцтво</p>
-              )}
-            </div>
-          </Section>
-        </aside>
+      {wide && current && isNote(current) && outline.length > 1 && !focus && (
+        <nav className="minimap" aria-label="Зміст">
+          {outline.map((h, i) => (
+            <button key={i} className={`h${h.level}`} onClick={() => jumpTo(i)}>
+              <i />
+              <span>{h.text}</span>
+            </button>
+          ))}
+        </nav>
       )}
 
-      {dialog?.type === 'name' && <NameDialog {...dialog} onClose={() => setDialog(null)} />}
-      {dialog?.type === 'note' && <NewNoteDialog dir={dialog.dir} template={dialog.template} onClose={() => setDialog(null)} onCreate={(name, t) => createNote(dialog.dir, name, t)} />}
-      {dialog?.type === 'sync' && (
+      {caretLink && !panel && (
+        <button className="link-chip" onMouseDown={(e) => e.preventDefault()} onClick={() => openLink(caretLink)}>
+          <ArrowUpRight size={16} /> {resolve(caretLink, files) ? 'Відкрити' : 'Створити'} «{caretLink}»
+        </button>
+      )}
+
+      {focus ? (
+        <button className="focus-exit" title="Вийти з фокусу (Esc)" onClick={toggleFocus}>
+          <Minimize2 size={16} />
+        </button>
+      ) : (
+        <nav className="dock" aria-label="Головне">
+          <DockBtn label="Огляд" on={!current && !panel} onClick={goHome}>
+            <House size={21} />
+          </DockBtn>
+          <DockBtn label="Пласти" on={panel?.type === 'nav' || showPinned} onClick={openNav}>
+            <Layers size={21} />
+          </DockBtn>
+          <button className="dock-add" aria-label="Створити (Alt N)" title="Створити (Alt N)" onClick={() => newHere()}>
+            <Plus size={24} />
+          </button>
+          <DockBtn label="Пошук" on={panel?.type === 'search'} onClick={() => setPanel({ type: 'search' })}>
+            <SearchIcon size={21} />
+          </DockBtn>
+          <DockBtn label="Ще" on={panel?.type === 'more'} onClick={() => setPanel({ type: 'more' })}>
+            <Ellipsis size={21} />
+            <i className={`sync-dot ${syncState}`} />
+          </DockBtn>
+        </nav>
+      )}
+
+      {toast && (
+        <div className="toast">
+          <span>{toast.text}</span>
+          {toast.open && (
+            <button onClick={() => (openFile(toast.open!), setToast(null))}>
+              Відкрити <ArrowRight size={14} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ---------- Шторки ---------- */}
+
+      {panel?.type === 'nav' && (
+        <Sheet onClose={close} side="left" className="nav-sheet">
+          {navPanel}
+        </Sheet>
+      )}
+      {panel?.type === 'search' && <Search files={files} dirs={dirs} onDir={(d) => (revealInNav(d + '/x'), openNav())} index={index} recent={recent} commands={commands} initial={panel.q} onOpen={openFile} onCreate={(name) => createNote(here, name, TEMPLATES[0])} onClose={close} />}
+      {panel?.type === 'create' && <CreateSheet dirs={dirs} dir={panel.dir} kind={panel.kind} template={panel.template} onCreate={create} onClose={close} />}
+      {panel?.type === 'name' && <NameDialog {...panel} onClose={close} />}
+      {panel?.type === 'links' && current && (
+        <Sheet onClose={close} title={stem(current)}>
+          {linksBody}
+        </Sheet>
+      )}
+      {itemPanel && (
+        <Sheet onClose={close} title={itemPanel.isDir ? baseName(itemPanel.path) : stem(itemPanel.path)}>
+          <div className="sheet-body menu" style={mineralStyle(mineralOf(itemPanel.isDir ? itemPanel.path + '/' : itemPanel.path))}>
+            {!itemPanel.isDir && itemPanel.path !== current && (
+              <button onClick={() => openFile(itemPanel.path)}>
+                <ArrowUpRight size={18} /> Відкрити
+              </button>
+            )}
+            {itemPanel.isDir && (
+              <button onClick={() => newHere(itemPanel.path)}>
+                <FilePlus size={18} /> Створити тут
+              </button>
+            )}
+            <button onClick={() => rename(itemPanel.path)}>
+              <Pencil size={18} /> Перейменувати
+            </button>
+            <button onClick={() => setPanel({ type: 'move', path: itemPanel.path })}>
+              <FolderInput size={18} /> Перемістити…
+            </button>
+            {itemPanel.path === current && (
+              <button onClick={() => (close(), toggleFocus())}>
+                <Maximize2 size={18} /> Режим фокусу
+              </button>
+            )}
+            {itemPanel.isDir && !itemPanel.path.includes('/') && (
+              <div className="swatches">
+                <span>Колір пласту</span>
+                <div>
+                  {MINERALS.map((m) => (
+                    <button key={m.id} title={m.name} className={mineralOf(itemPanel.path + '/') === m.id ? 'on' : ''} style={mineralStyle(m.id)} onClick={() => (setMineral(itemPanel.path, m.id), repaint((x) => x + 1))} />
+                  ))}
+                </div>
+              </div>
+            )}
+            <button className="danger" onClick={() => remove(itemPanel.path)}>
+              <Trash2 size={18} /> Видалити
+            </button>
+          </div>
+        </Sheet>
+      )}
+      {movePanel && (
+        <Sheet onClose={close} title={`Перемістити «${stem(baseName(movePanel.path))}»`}>
+          <div className="sheet-body menu">
+            {['', ...dirs]
+              .filter((d) => d !== dirName(movePanel.path) && d !== movePanel.path && !d.startsWith(movePanel.path + '/'))
+              .map((d) => (
+                <button key={d || '/'} style={mineralStyle(d ? mineralOf(d + '/') : 'granite')} onClick={() => (close(), move(movePanel.path, join(d, baseName(movePanel.path))))}>
+                  <i className="dot" /> {d ? d.split('/').join(' / ') : 'Корінь сейфу'}
+                </button>
+              ))}
+          </div>
+        </Sheet>
+      )}
+      {panel?.type === 'more' && (
+        <Sheet onClose={close} title={vault.name}>
+          <div className="sheet-body menu">
+            <button onClick={() => setPanel({ type: 'sync' })}>
+              {syncState === 'off' ? <CloudOff size={18} /> : <Cloud size={18} />}
+              <span className="grow">Синхронізація</span>
+              <span className={`menu-note ${syncState}`}>{syncState === 'off' ? 'вимкнено' : STATUS_TEXT[syncState]}</span>
+            </button>
+            <div className="seg theme">
+              {(['system', 'light', 'dark'] as ThemePref[]).map((p) => (
+                <button key={p} className={theme.pref === p ? 'on' : ''} onClick={() => theme.setPref(p)}>
+                  {p === 'system' ? <Monitor size={16} /> : p === 'light' ? <Sun size={16} /> : <Moon size={16} />} {THEME_NAMES[p]}
+                </button>
+              ))}
+            </div>
+            {current && (
+              <button onClick={() => (close(), toggleFocus())}>
+                <Maximize2 size={18} /> Режим фокусу
+              </button>
+            )}
+            <button onClick={() => (close(), refresh())}>
+              <RefreshCw size={18} /> Перечитати файли
+            </button>
+            <button onClick={() => (close(), closeVault())}>
+              <LogOut size={18} /> Закрити сейф
+            </button>
+            <p className="menu-foot">
+              <ThemeIcon size={13} /> {vault.kind === 'fs' ? 'Папка на диску' : 'Зберігається в цьому браузері'}
+            </p>
+          </div>
+        </Sheet>
+      )}
+      {panel?.type === 'sync' && (
         <SyncPanel
           localName={vault.name}
           account={account}
@@ -754,42 +873,35 @@ export default function App() {
           onUnlink={unlinkCloud}
           onSignOut={signOutCloud}
           onSyncNow={() => void runSync.current()}
-          onClose={() => setDialog(null)}
+          onClose={close}
         />
       )}
-      {dialog?.type === 'palette' && <Palette files={files} recent={recent} commands={commands} onOpen={openFile} onCreate={(name) => createNote(selectedDir, name, TEMPLATES[0])} onClose={() => setDialog(null)} />}
     </div>
   )
 }
 
 // ---------- Дрібні компоненти ----------
 
-function RailBtn({ title, on, onClick, children }: { title: string; on?: boolean; onClick(): void; children: React.ReactNode }) {
+function DockBtn({ label, on, onClick, children }: { label: string; on?: boolean; onClick(): void; children: React.ReactNode }) {
   return (
-    <button className={`rail-btn ${on ? 'on' : ''}`} title={title} aria-label={title} onClick={onClick}>
+    <button className={`dock-btn ${on ? 'on' : ''}`} aria-label={label} title={label} onClick={onClick}>
       {children}
+      <span>{label}</span>
     </button>
-  )
-}
-
-function Section({ icon, title, count, children }: { icon: React.ReactNode; title: string; count?: number; children: React.ReactNode }) {
-  return (
-    <section className="isec">
-      <h4>
-        {icon} {title} {count !== undefined && <span className="count">{count}</span>}
-      </h4>
-      {children}
-    </section>
   )
 }
 
 function TitleInput({ value, onRename }: { value: string; onRename(v: string): void }) {
   const [v, setV] = useState(value)
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    const t = ref.current
+    if (t) (t.style.height = 'auto'), (t.style.height = t.scrollHeight + 'px')
+  }, [v])
   const commit = () => {
-    const name = v.trim()
-    if (name === value) return
-    if (badName(name)) return (alert('Назва не може бути порожньою чи містити \\ / : * ? " < > |'), setV(value))
-    onRename(name)
+    const t = v.trim()
+    if (t && t !== value && !/[\\/:*?"<>|]/.test(t)) onRename(t)
+    else setV(value)
   }
-  return <input className="title" value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()} />
+  return <textarea ref={ref} className="title" rows={1} value={v} spellCheck={false} onChange={(e) => setV(e.target.value.replace(/\n/g, ''))} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), (e.target as HTMLTextAreaElement).blur())} />
 }
