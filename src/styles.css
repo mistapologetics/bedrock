@@ -4683,3 +4683,18 @@ textarea.input {
 .graph-head .chip:not(.on) {
   opacity: 0.55;
 }
+
+/* ---------- Стиснення зображень ---------- */
+.sync-usage .link-btn {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.img-pref {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, var(--surface-2));
+}

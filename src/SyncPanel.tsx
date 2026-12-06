@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Cloud, CloudOff, KeyRound, Lock, LogOut, Monitor, RefreshCw, Smartphone, Unlink, Users } from 'lucide-react'
+import { Cloud, CloudOff, ImageDown, KeyRound, Lock, LogOut, Monitor, RefreshCw, Smartphone, Unlink, Users } from 'lucide-react'
 import { createVault, listDevices, listVaults, loginUrl, revokeDevice, type Account, type CloudVault, type Device, type Link } from './sync'
 import { Modal } from './ui'
 import { ChangePassword, EncryptSetup, ROLE_TEXT, Sharing, Unlock } from './Share'
@@ -26,6 +26,8 @@ type Props = {
   onRole(r: Role): void
   /** Зашифрувати вже під'єднаний сейф: новий зашифрований сейф у хмарі замість старого */
   onEncrypt(keys: VaultKeys, master: Uint8Array): Promise<void>
+  /** Відкрити «Стиснути зображення» (звільнити місце в хмарі) */
+  onCompress(): void
 }
 
 export const STATUS_TEXT: Record<SyncStatus, string> = {
@@ -224,6 +226,9 @@ export function SyncPanel(p: Props) {
                 <span className="small muted">
                   У хмарі: {mb(p.account.usage.bytes)} з {mb(p.account.usage.limit)}
                 </span>
+                <button className="link-btn small" onClick={p.onCompress}>
+                  <ImageDown size={13} /> Стиснути зображення, щоб звільнити місце
+                </button>
               </div>
             )}
             {p.error && p.status === 'error' && <p className="sync-error">{p.error}</p>}

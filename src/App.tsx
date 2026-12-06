@@ -21,6 +21,7 @@ import {
   LogOut,
   Maximize2,
   Minimize2,
+  ImageDown,
   Monitor,
   Moon,
   Pencil,
@@ -68,6 +69,8 @@ import { InviteSheet } from './Share'
 import { PublishSheet, PushToggle, PUBLISHED_PROP } from './Publish'
 import { ImportSheet } from './ImportSheet'
 import { MigrateSheet } from './Migrate'
+import { CompressSheet, ImgAskSheet } from './Compress'
+import { compressibleType, getImgPref, mb, setImgPref, toWebp } from './imagePack'
 import { pushEnabled, reminderKey, uploadReminders } from './cloud'
 import type { LiveRoom } from './live'
 import { GROUPS, TOOLS, toolById, type ToolCtx } from './tools/registry'
@@ -101,6 +104,7 @@ type Panel =
   | { type: 'modules' }
   | { type: 'import' }
   | { type: 'migrate' }
+  | { type: 'compress' }
   | { type: 'publish'; path: string }
   | { type: 'tool'; id: string }
 
@@ -776,9 +780,31 @@ export default function App() {
     say(`Цитату додано в «${stem(path)}»`, path)
   }
 
+  // Стискати зображення чи ні — питаємо (або як людина вибрала раз і назавжди). Кілька картинок одночасно — одне питання.
+  const [imgAsk, setImgAsk] = useState<{ n: number; orig: number; comp: number } | null>(null)
+  const askWaiters = useRef<((yes: boolean) => void)[]>([])
+  const askCompress = (orig: number, comp: number) =>
+    new Promise<boolean>((res) => {
+      askWaiters.current.push(res)
+      setImgAsk((a) => (a ? { n: a.n + 1, orig: a.orig + orig, comp: a.comp + comp } : { n: 1, orig, comp }))
+    })
+  const answerAsk = (yes: boolean, remember: boolean) => {
+    if (remember) setImgPref(yes ? 'always' : 'never')
+    const waiters = askWaiters.current
+    askWaiters.current = []
+    setImgAsk(null)
+    for (const w of waiters) w(yes)
+  }
+
   async function attach(file: File) {
     if (!vault) throw new Error('Сейф не відкрито')
-    const path = await saveAttachment(vault, file)
+    let webp: Blob | null = null
+    const pref = getImgPref()
+    if (pref !== 'never' && compressibleType(file.type)) {
+      const out = await toWebp(file, file.name)
+      if (out && (pref === 'always' || (await askCompress(file.size, out.size)))) webp = out
+    }
+    const path = await saveAttachment(vault, file, webp)
     await load(vault)
     syncSoon()
     return path
@@ -1087,6 +1113,7 @@ export default function App() {
     ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
     { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .zip, .rar, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
+    { id: 'compress', label: 'Стиснути зображення (звільнити місце)', icon: <ImageDown size={17} />, run: () => setPanel({ type: 'compress' }) },
     { id: 'migrate', label: 'Перенести сейф: браузер ⇄ папка на диску', icon: <FolderOutput size={17} />, run: () => setPanel({ type: 'migrate' }) },
     { id: 'zip', label: 'Завантажити весь сейф (.zip)', icon: <Archive size={17} />, run: downloadZip },
     { id: 'refresh', label: 'Перечитати файли', icon: <RefreshCw size={17} />, run: refresh },
@@ -1747,6 +1774,26 @@ export default function App() {
           say={say}
         />
       )}
+      {panel?.type === 'compress' && (
+        <CompressSheet
+          vault={vault}
+          beforeRun={flush}
+          onClose={close}
+          onDone={async (r) => {
+            forgetUrls()
+            await load(vault)
+            const cur = live.current.current
+            if (cur && isNote(cur)) {
+              const text = await vault.read(cur).catch(() => null)
+              if (text !== null) (setContent(text), setVersion((x) => x + 1))
+            }
+            close()
+            say(r.done ? `Стиснуто зображень: ${r.done}, звільнено ${mb(r.saved)}` : 'Стискати не було чого — зображення вже легкі')
+            syncSoon()
+          }}
+        />
+      )}
+      {imgAsk && <ImgAskSheet {...imgAsk} onAnswer={answerAsk} />}
       {panel?.type === 'migrate' && (
         <MigrateSheet
           vault={vault}
@@ -1802,6 +1849,7 @@ export default function App() {
           onUnlocked={() => (setHasKey(true), setSync('idle'), void runSync.current())}
           onRole={setRole}
           onEncrypt={encryptLinked}
+          onCompress={() => setPanel({ type: 'compress' })}
         />
       )}
     </div>
