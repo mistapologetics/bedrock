@@ -24,7 +24,7 @@ export type Member = { user: number; name: string; avatar: string | null; role: 
 export type Link = { vaultId: number; vaultName: string; lastRev: number; synced: Record<string, string>; lastSync?: number; bin?: Record<string, { size: number; hash: string }>; role?: Role; encrypted?: boolean }
 export type Device = { id: number; device: string; lastUsed: string | null; createdAt: string; current: boolean }
 type ServerFile = { path: string; content: string | null; hash: string | null; rev: number; deleted: boolean }
-type PushResult = { path: string; ok: true; hash: string | null; rev: number } | { path: string; conflict: true; server: ServerFile | null }
+type PushResult = { path: string; ok: true; hash: string | null; rev: number } | { path: string; conflict: true; server: ServerFile | null } | { path: string; error: string }
 
 export class SyncError extends Error {
   constructor(
@@ -166,6 +166,8 @@ export type SyncHooks = {
   remove?(path: string): Promise<void>
   /** Зашифрований сейф: як перетворювати текст на шифр і назад. */
   codec?: Codec
+  /** Проміжний стан зв'язку (після кожної частини) — зберегти, щоб обрив посеред великої синхронізації не скидав зроблене. */
+  checkpoint?(link: Link): Promise<void>
 }
 
 // Невеликий запас назад у часі: зміна, записана іншим запитом на мить раніше, не проскочить повз нас.
@@ -281,6 +283,15 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
     delete bin[path]
   }
 
+  // Файл, який не вдалося записати, не можна «перескочити»: мітку lastRev тримаємо перед ним, щоб наступного разу взяти знову
+  let failedRev = Infinity
+  const safeLink = (): Link => ({ ...link, lastRev: Math.min(link.lastRev, failedRev - 1) })
+  const checkpoint = async () => {
+    if (!hooks.checkpoint) return
+    if (newBases.size) await setMany([...newBases].map(([p, t]) => [bkey(link.vaultId, p), t]), bases).catch(() => {})
+    await hooks.checkpoint(structuredClone(safeLink())).catch(() => {})
+  }
+
   // 1. Забрати нове з сервера
   let since = Math.max(0, link.lastRev - OVERLAP_MS)
   for (;;) {
@@ -330,8 +341,12 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
     }
     for (const f of res.files) {
       // один «поганий» файл не має зупиняти решту — запам'ятовуємо й рухаємось далі
-      await one(f).catch((e: unknown) => report.failed.push(`${f.path}: ${(e as Error).message}`))
+      await one(f).catch((e: unknown) => {
+        failedRev = Math.min(failedRev, f.rev)
+        report.failed.push(`${f.path}: ${(e as Error).message}`)
+      })
     }
+    await checkpoint()
     if (!res.more || !res.files.length) break
     since = res.files[res.files.length - 1].rev
   }
@@ -350,6 +365,11 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
     const changes: { path: string; content: string | null; base: string | null }[] = []
     for (const [path, f] of local) {
       if (f.hash === link.synced[path]) continue
+      // розмір base64 відомий наперед — великий файл не перекодовуємо щоразу лише для того, щоб дізнатися, що він завеликий
+      if (f.blob && !f.content && Math.ceil(f.blob.size / 3) * 4 > MAX_CLOUD_FILE) {
+        if (!report.tooBig.includes(path)) report.tooBig.push(path)
+        continue
+      }
       const content = await contentOf(f)
       // завеликий файл лишаємо лише на цьому пристрої, але решту синхронізуємо — інакше один великий PDF блокував би все
       if (content.length > MAX_CLOUD_FILE) {
@@ -391,6 +411,10 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
         }
       }
       for (const r of res.results) {
+        if ('error' in r) {
+          report.failed.push(`${r.path}: ${r.error}`)
+          continue
+        }
         if ('ok' in r) {
           if (r.hash) (link.synced[r.path] = r.hash), remember(r.path, local.get(r.path)?.plain)
           else delete link.synced[r.path]
@@ -422,12 +446,14 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
           newFiles = true
         }
       }
+      await checkpoint()
     }
     if (!newFiles) break
   }
 
   for (const p of Object.keys(bin)) if (!local.has(p)) delete bin[p]
   if (newBases.size) await setMany([...newBases].map(([p, t]) => [bkey(link.vaultId, p), t]), bases).catch(() => {})
+  link.lastRev = safeLink().lastRev
   link.lastSync = Date.now()
   return report
 }

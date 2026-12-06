@@ -189,7 +189,7 @@ export default function App() {
   const runSync = useRef<() => Promise<void>>(async () => {})
   const live = useRef({ vault, link, current, split })
   live.current = { vault, link, current, split }
-  const syncSoon = (ms = 3000) => {
+  const syncSoon = (ms = 1500) => {
     clearTimeout(syncTimer.current)
     syncTimer.current = window.setTimeout(() => void runSync.current(), ms)
   }
@@ -377,6 +377,13 @@ export default function App() {
         beforeOverwrite: (path, old) => (isNote(path) ? snapshot(v.name, path, old, true) : Promise.resolve()),
         remove: (path) => toTrash(v, path, false).then(() => {}),
         codec,
+        // зроблене зберігаємо після кожної частини: обрив посеред великої синхронізації не змушує починати з нуля
+        // і не «забуває», які файли вже в хмарі (інакше видалене поверталося б із неї)
+        checkpoint: async (next) => {
+          if (live.current.vault !== v || live.current.link?.vaultId !== l.vaultId) return
+          await saveLink(v.name, next)
+          setLink(next)
+        },
       })
       // поки синхронізували, сейф могли закрити або від'єднати
       if (live.current.vault !== v || live.current.link?.vaultId !== l.vaultId) return
@@ -449,7 +456,7 @@ export default function App() {
   useEffect(() => {
     if (!vault || !linkedId || !token) return
     void runSync.current()
-    const t = setInterval(() => document.visibilityState === 'visible' && void runSync.current(), 30_000)
+    const t = setInterval(() => document.visibilityState === 'visible' && void runSync.current(), 15_000)
     const wake = () => document.visibilityState === 'visible' && syncSoon(300)
     window.addEventListener('online', wake)
     window.addEventListener('focus', wake)
