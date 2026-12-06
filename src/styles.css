@@ -4170,22 +4170,137 @@ textarea.input {
 .dict-strongs b {
   font: 600 18px 'SBL Hebrew', 'Gentium Plus', 'Times New Roman', serif;
 }
-.dict-links {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.dict-strongs button > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.dict-links a {
-  display: inline-flex;
+.dict-modes {
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+.dict-recent {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.dict-wait {
+  animation: dict-pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes dict-pulse {
+  from {
+    opacity: 0.45;
+  }
+}
+.dict-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  vertical-align: baseline;
+}
+.dict-chip {
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--min-lapis);
 }
-.dict-src {
+.dict-chip:hover {
+  border-color: var(--min-lapis);
+}
+.dict-gram {
   margin: 0;
+  font-size: 13px;
+  font-style: italic;
+  color: var(--muted);
+}
+.dict-senses {
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.55;
+}
+.dict-senses > li {
+  margin-bottom: 8px;
+}
+.dict-senses > li > span:first-child {
+  display: block;
+}
+.dict-rel {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 13.5px;
+}
+.dict-more {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.dict-more > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+.dict-more ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  line-height: 1.55;
+}
+.dict-more p {
+  margin: 6px 0 0;
+  line-height: 1.55;
+}
+.dict-table-wrap {
+  overflow-x: auto;
+  margin-top: 6px;
+}
+.dict-table {
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.dict-table th,
+.dict-table td {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.dict-table th {
+  font-weight: 600;
+  color: var(--muted);
+}
+.dict-tr {
+  margin-top: 6px;
+}
+.dict-uk h4 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.dict-form {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px dashed var(--line);
+}
+.dict-form b {
+  font: 600 18px 'SBL Hebrew', 'Gentium Plus', 'Times New Roman', serif;
+}
+.dict-wiki {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dict-sec footer {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dict-sec footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* Паралелі */

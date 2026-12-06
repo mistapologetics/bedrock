@@ -16,6 +16,7 @@ const precache = (f: string) => {
   if (/^[a-z]{2,3}-[A-Z]{2,4}-[A-Z0-9]{8}-/.test(name) && !name.startsWith('uk-UA-')) return false // мови Excalidraw, крім української
   if (/^KaTeX_.*\.(woff|ttf)$/.test(name)) return false // формули: достатньо woff2
   if (/-(greek|greek-ext|vietnamese)-wght/.test(name)) return false // непотрібні алфавіти шрифтів
+  if (f.startsWith('dict/')) return false // лексикон Стронга (2 МБ) — лише тим, хто відкрив словник; далі він живе в IndexedDB
   return true
 }
 
