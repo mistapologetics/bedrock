@@ -363,7 +363,8 @@ export default function App() {
     if (syncing.current) return void (syncAgain.current = true)
     // navigator.onLine не перевіряємо: на Windows із VPN/WARP чи віртуальними адаптерами він брехливо каже «офлайн». Справжню відповідь дає сам запит.
     syncing.current = true
-    setSync('syncing')
+    // коротка фонова синхронізація (кожні 15 с) не блимає значком — показуємо його, лише якщо вона затяглася
+    const spin = window.setTimeout(() => setSync('syncing'), 1000)
     try {
       let codec
       if (l.encrypted) {
@@ -385,6 +386,7 @@ export default function App() {
           setLink(next)
         },
       })
+      clearTimeout(spin)
       // поки синхронізували, сейф могли закрити або від'єднати
       if (live.current.vault !== v || live.current.link?.vaultId !== l.vaultId) return
       await saveLink(v.name, work)
@@ -407,9 +409,15 @@ export default function App() {
       }
       if (report.merged.length && !report.conflicts.length) say(report.merged.length === 1 ? 'Зміни з іншого пристрою злито з вашими' : `Зміни з іншого пристрою злито з вашими (${report.merged.length})`)
       if (report.failed.length) say(`Не вдалося синхронізувати файлів: ${report.failed.length}. ${report.failed[0].slice(0, 160)}`)
-      if (report.tooBig.length) say(`${report.tooBig.length === 1 ? 'Файл завеликий' : `Файлів завеликих: ${report.tooBig.length}`} для хмари (понад ~6 МБ) — ${report.tooBig.length === 1 ? 'він лишається' : 'вони лишаються'} лише на цьому пристрої: ${report.tooBig.slice(0, 2).map((p) => p.split('/').pop()).join(', ')}`)
+      // про завеликі файли кажемо один раз (а не на кожній синхронізації) — і знову, лише якщо з'явиться новий
+      const warnKey = `bedrock.toobig:${v.name}`
+      const warned = new Set<string>(JSON.parse(localStorage.getItem(warnKey) ?? '[]'))
+      const fresh = report.tooBig.filter((p) => !warned.has(p))
+      localStorage.setItem(warnKey, JSON.stringify(report.tooBig))
+      if (fresh.length) say(`${fresh.length === 1 ? 'Файл завеликий' : `Файлів завеликих: ${fresh.length}`} для хмари (понад ~6 МБ) — ${fresh.length === 1 ? 'він лишається' : 'вони лишаються'} лише на цьому пристрої: ${fresh.slice(0, 2).map((p) => p.split('/').pop()).join(', ')}`)
       if (report.conflicts.length) say(`Нотатку змінили на двох пристроях — збережено обидві версії (${report.conflicts.length})`, report.conflicts[0])
     } catch (e) {
+      clearTimeout(spin)
       const err = e instanceof SyncError ? e : new SyncError('server', (e as Error).message)
       if (err.kind === 'offline') setSync('offline')
       else if (err.kind === 'auth') (setToken(null), setAccount(null))
@@ -423,6 +431,7 @@ export default function App() {
       }
       else (setSync('error'), setSyncErr(err.message))
     } finally {
+      clearTimeout(spin)
       syncing.current = false
       if (syncAgain.current) (syncAgain.current = false), syncSoon(500)
     }

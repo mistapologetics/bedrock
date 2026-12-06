@@ -172,6 +172,8 @@ export type SyncHooks = {
 
 // Невеликий запас назад у часі: зміна, записана іншим запитом на мить раніше, не проскочить повз нас.
 const OVERLAP_MS = 120_000
+/** Скільки вмісту просимо за один запит (сервер теж не віддає більше ~6 МБ). */
+const PULL_BYTES = 6 * 1024 * 1024
 
 type Local = { hash: string; content?: string; blob?: Blob; plain?: string }
 
@@ -295,8 +297,33 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
   // 1. Забрати нове з сервера
   let since = Math.max(0, link.lastRev - OVERLAP_MS)
   for (;;) {
-    const res = await api<{ files: ServerFile[]; more: boolean }>(`/api/bedrock/sync?vault=${link.vaultId}&since=${since}`)
-    const one = async (f: ServerFile) => {
+    // Спершу лише список змін (шлях, відбиток, мітка), а вміст — тільки того, чого в нас ще немає.
+    // Інакше кожна синхронізація тягла б назад власні щойно відправлені файли (запас OVERLAP_MS — 2 хвилини).
+    const res = await api<{ files: (ServerFile & { size?: number })[]; more: boolean; meta?: boolean }>(`/api/bedrock/sync?vault=${link.vaultId}&since=${since}&meta=1`)
+    const full = new Map<string, ServerFile>()
+    if (res.meta) {
+      const queue = res.files.filter((f) => !f.deleted && !isDirPath(f.path) && f.hash !== link.synced[f.path] && local.get(f.path)?.hash !== f.hash)
+      const size = new Map(queue.map((f) => [f.path, f.size ?? 0]))
+      let rest = queue.map((f) => f.path)
+      while (rest.length) {
+        const batch: string[] = []
+        let bytes = 0
+        for (const path of rest) {
+          if (batch.length && (batch.length >= 200 || bytes + size.get(path)! > PULL_BYTES)) break
+          batch.push(path)
+          bytes += size.get(path)!
+        }
+        const got = await api<{ files: ServerFile[] }>('/api/bedrock/sync/files', { method: 'POST', body: { vault: link.vaultId, paths: batch } })
+        for (const f of got.files) full.set(f.path, f)
+        // сервер віддає файли в порядку запиту й може зупинитися раніше (обмеження розміру); те, що до останнього
+        // відданого так і не прийшло, на сервері вже не існує — не просимо його вдруге
+        const lastIdx = Math.max(-1, ...got.files.map((f) => batch.indexOf(f.path)))
+        rest = rest.slice(lastIdx >= 0 ? lastIdx + 1 : batch.length)
+      }
+    }
+    const one = async (m: ServerFile) => {
+      // мітку беремо зі списку змін: якщо файл тим часом змінився ще раз, нова версія прийде наступного разу
+      const f: ServerFile = full.has(m.path) ? { ...full.get(m.path)!, rev: m.rev } : m
       link.lastRev = Math.max(link.lastRev, f.rev)
       const synced = link.synced[f.path]
       const mine = local.get(f.path)
@@ -331,6 +358,8 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
         remember(f.path, mine.plain)
         return
       }
+      // вміст мав прийти окремим запитом; якщо його немає — не затираємо файл порожнім, а спробуємо наступного разу
+      if (typeof f.content !== 'string') throw new Error('сервер не віддав вміст файлу')
       if (!mine || mine.hash === synced) {
         await writeLocal(f.path, f.content ?? '')
         link.synced[f.path] = f.hash!
