@@ -17,7 +17,12 @@ export interface Vault {
   remove(path: string): Promise<void>
   move(from: string, to: string): Promise<void>
   exists(path: string): Promise<boolean>
+  /** Усе, що є в сейфі, разом зі службовими папками (.bedrock: налаштування, кошик, історія) — для перенесення. */
+  listAll(): Promise<{ path: string; dir: boolean }[]>
 }
+
+/** Що не переносимо між сховищами: чужі службові папки й залежності. */
+export const skipOnMove = (path: string) => path.split('/').some((s) => s === '.git' || s === '.obsidian' || s === '.trash' || s === 'node_modules' || s === '__MACOSX')
 
 const collator = new Intl.Collator('uk', { numeric: true, sensitivity: 'base' })
 export function sortEntries(list: Entry[]) {
@@ -65,6 +70,20 @@ export class FsVault implements Vault {
       return out
     }
     return sortEntries(await walk(this.root, ''))
+  }
+
+  async listAll() {
+    const out: { path: string; dir: boolean }[] = []
+    const walk = async (h: DirHandle, prefix: string) => {
+      for await (const child of h.values()) {
+        const path = join(prefix, child.name)
+        if (skipOnMove(path)) continue
+        if (child.kind === 'directory') (out.push({ path, dir: true }), await walk(child as DirHandle, path))
+        else out.push({ path, dir: false })
+      }
+    }
+    await walk(this.root, '')
+    return out
   }
 
   async read(path: string) {
@@ -176,6 +195,11 @@ export class IdbVault implements Vault {
     const rec = await get<Rec>(path, this.store)
     if (!rec || rec.kind !== 'file') throw new Error('Файл не знайдено: ' + path)
     return rec.blob ? rec.blob.text() : (rec.data ?? '')
+  }
+
+  async listAll() {
+    const all = (await entries<string, Rec>(this.store)) as [string, Rec][]
+    return all.filter(([path]) => !skipOnMove(path)).map(([path, rec]) => ({ path, dir: rec.kind === 'dir' }))
   }
 
   async readBlob(path: string) {

@@ -40,6 +40,7 @@ import {
   Columns2,
   LayoutDashboard,
   FileInput,
+  FolderOutput,
   X,
 } from 'lucide-react'
 import { ATTACH_DIR, cleanTrash, emptySettings, moveHistory, purgeTrash, readSettings, restoreTrash, SETTINGS, snapshot, toTrash, writeSettings, type Settings, type TrashItem } from './data'
@@ -66,6 +67,7 @@ import { codecFor, loadMaster, saveMaster, type VaultKeys } from './crypto'
 import { InviteSheet } from './Share'
 import { PublishSheet, PushToggle, PUBLISHED_PROP } from './Publish'
 import { ImportSheet } from './ImportSheet'
+import { MigrateSheet } from './Migrate'
 import { pushEnabled, reminderKey, uploadReminders } from './cloud'
 import type { LiveRoom } from './live'
 import { GROUPS, TOOLS, toolById, type ToolCtx } from './tools/registry'
@@ -98,6 +100,7 @@ type Panel =
   | { type: 'table'; dir: string }
   | { type: 'modules' }
   | { type: 'import' }
+  | { type: 'migrate' }
   | { type: 'publish'; path: string }
   | { type: 'tool'; id: string }
 
@@ -1068,6 +1071,7 @@ export default function App() {
     ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
     { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .zip, .rar, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
+    { id: 'migrate', label: 'Перенести сейф: браузер ⇄ папка на диску', icon: <FolderOutput size={17} />, run: () => setPanel({ type: 'migrate' }) },
     { id: 'zip', label: 'Завантажити весь сейф (.zip)', icon: <Archive size={17} />, run: downloadZip },
     { id: 'refresh', label: 'Перечитати файли', icon: <RefreshCw size={17} />, run: refresh },
     { id: 'close', label: 'Закрити сейф', icon: <LogOut size={17} />, run: closeVault },
@@ -1635,6 +1639,9 @@ export default function App() {
             <button onClick={() => setPanel({ type: 'import' })}>
               <FileInput size={18} /> Імпорт з Notion, Google Keep, Obsidian…
             </button>
+            <button onClick={() => setPanel({ type: 'migrate' })}>
+              <FolderOutput size={18} /> Перенести сейф (браузер ⇄ папка)
+            </button>
             <button onClick={() => (close(), downloadZip())}>
               <Archive size={18} /> Завантажити весь сейф (.zip)
             </button>
@@ -1722,6 +1729,22 @@ export default function App() {
           reload={async () => void (await load(vault))}
           onDone={(r) => (revealInNav(r.folder + '/x'), syncSoon())}
           say={say}
+        />
+      )}
+      {panel?.type === 'migrate' && (
+        <MigrateSheet
+          vault={vault}
+          onClose={close}
+          say={say}
+          onMoved={async (to, r) => {
+            await flush()
+            close()
+            setCurrent(null)
+            await openVault(to, false)
+            setIdbList(await listIdbVaults())
+            say(`Сейф перенесено в «${to.name}»: скопійовано ${r.copied}${r.skipped ? `, вже були — ${r.skipped}` : ''}${r.failed ? `, не вдалося — ${r.failed}` : ''}. Старий лишився на місці.`)
+            syncSoon()
+          }}
         />
       )}
       {panel?.type === 'table' && <TableSheet dir={panel.dir} index={index} onOpen={openFile} onSet={setPropIn} onClose={close} />}
