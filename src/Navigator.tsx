@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Ellipsis, FileText, Folder, Image, Pin, PinOff, Plus, PenTool, Trash2, LayoutDashboard } from 'lucide-react'
 import { Swipe } from './ui'
 import { isImage } from './attach'
@@ -23,6 +23,8 @@ type Props = {
 }
 
 const OPEN_KEY = 'bedrock.open-dirs'
+// «Без пласту» за замовчуванням розгорнуте, тож у збереженому наборі запам'ятовуємо саме згорнутість
+const LOOSE_CLOSED = '::loose-closed'
 const loadOpen = () => new Set<string>(JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]'))
 export const countFiles = (e: Entry): number => (e.kind === 'file' ? 1 : (e.children ?? []).reduce((n, c) => n + countFiles(c), 0))
 
@@ -35,8 +37,13 @@ export function revealInNav(path: string) {
 }
 
 // Навігатор: кожен пласт (папка верхнього рівня) — окремий блок свого кольору.
+let savedScroll = 0 // де прогорнули список — щоб після повернення в бокове меню не кидало нагору
 export function Navigator(p: Props) {
   const [open, setOpen] = useState(loadOpen)
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = savedScroll
+  }, [])
   const [drop, setDrop] = useState<string | null>(null)
 
   const toggle = (path: string) => {
@@ -126,7 +133,7 @@ export function Navigator(p: Props) {
           </button>
         )}
       </div>
-      <div className={`nav-list ${drop === '' ? 'drop' : ''}`} {...dropProps('')}>
+      <div ref={list} onScroll={(e) => (savedScroll = e.currentTarget.scrollTop)} className={`nav-list ${drop === '' ? 'drop' : ''}`} {...dropProps('')}>
         {layers.map((l) => {
           const isOpen = open.has(l.path)
           return (
@@ -150,15 +157,16 @@ export function Navigator(p: Props) {
           )
         })}
         {loose.length > 0 && (
-          <section className="nlayer open loose" style={mineralStyle('granite')}>
+          <section className={`nlayer loose ${!open.has(LOOSE_CLOSED) ? 'open' : ''}`} style={mineralStyle('granite')}>
             <div className="nlayer-head">
-              <div className="nlayer-main static">
+              <button className="nlayer-main" onClick={() => toggle(LOOSE_CLOSED)}>
                 <span className="nlayer-band" />
                 <span className="nlayer-name">Без пласту</span>
                 <span className="nrow-count">{loose.length}</span>
-              </div>
+                <ChevronRight size={15} className={`chev ${!open.has(LOOSE_CLOSED) ? 'open' : ''}`} />
+              </button>
             </div>
-            <div className="nlayer-body">{loose.map((f) => row(f, 0))}</div>
+            {!open.has(LOOSE_CLOSED) && <div className="nlayer-body">{loose.map((f) => row(f, 0))}</div>}
           </section>
         )}
         {!p.tree.length && <div className="nempty">Ще немає нотаток</div>}

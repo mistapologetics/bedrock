@@ -14,6 +14,7 @@ type Props = {
   names: string[]
   embed(name: string): Promise<Embed | null>
   bible: boolean
+  highlight: boolean
   readOnly: boolean
   resolveUrl(url: string): Promise<string> | string
   onOpenLink(name: string): void
@@ -83,6 +84,7 @@ export function Pane(p: Props) {
             onOpenLink={p.onOpenLink}
             resolveUrl={p.resolveUrl}
             bible={p.bible}
+            highlight={p.highlight}
             readOnly={p.readOnly}
             names={p.names}
             embed={p.embed}

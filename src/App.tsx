@@ -138,6 +138,8 @@ export default function App() {
   }, [])
   // вкладки (відкриті файли) і друга нотатка поруч — лише на широкому екрані
   const [tabs, setTabs] = useState<string[]>([])
+  const [newTab, setNewTab] = useState(false) // «+»: наступна відкрита нотатка стане новою вкладкою, а не замінить поточну
+  const [crumbPop, setCrumbPop] = useState(false)
   const [split, setSplit] = useState<string | null>(null)
   const [splitRev, setSplitRev] = useState(0)
   const [typing, setTyping] = useState(false)
@@ -538,10 +540,13 @@ export default function App() {
     revealInNav(path)
     localStorage.setItem(`bedrock.last:${v.name}`, path)
     if (path === split) setSplit(current && isNote(current) ? current : null)
+    const fresh = newTab
+    setNewTab(false)
     setTabs((t) => {
       if (t.includes(path)) return t
       const at = current ? t.indexOf(current) : -1
-      let next = at < 0 ? [...t, path] : [...t.slice(0, at + 1), path, ...t.slice(at + 1)]
+      // за замовчуванням нотатка замінює поточну вкладку; після «+» — додається поруч новою
+      let next = at < 0 ? [...t, path] : fresh ? [...t.slice(0, at + 1), path, ...t.slice(at + 1)] : t.map((x, i) => (i === at ? path : x))
       while (next.length > 10) next = next.filter((x, i) => i !== next.findIndex((y) => y !== path && y !== current))
       localStorage.setItem(`bedrock.tabs:${v.name}`, JSON.stringify(next))
       return next
@@ -1196,17 +1201,36 @@ export default function App() {
       <main className="main">
         <header className="bar">
           {current ? (
-            <button className="crumb" onClick={openNav} title="Пласти й папки">
-              <i />
-              {crumbs.length ? crumbs.join(' / ') : 'Корінь сейфу'}
-            </button>
+            <span className={`crumb-wrap ${wide ? 'fixed' : ''}`}>
+              <button className="crumb" onClick={wide ? () => setCrumbPop((o) => !o) : openNav} title={wide ? current : 'Пласти й папки'}>
+                <i />
+                <span className="crumb-text">{crumbs.length ? crumbs.join(' / ') : 'Корінь сейфу'}</span>
+              </button>
+              {crumbPop && wide && (
+                <>
+                  <div className="crumb-back" onClick={() => setCrumbPop(false)} />
+                  <div className="crumb-pop" role="dialog" aria-label="Шлях до нотатки">
+                    <code>{current}</code>
+                    <button
+                      className="btn primary"
+                      onClick={() => {
+                        setCrumbPop(false)
+                        void navigator.clipboard.writeText(current).then(() => say('Шлях скопійовано'), () => say('Не вдалося скопіювати'))
+                      }}
+                    >
+                      Скопіювати шлях
+                    </button>
+                  </div>
+                </>
+              )}
+            </span>
           ) : (
             <button className="brand" onClick={openNav} title="Пласти й папки">
               <Logo size={22} />
               <span>{vault.name}</span>
             </button>
           )}
-          {wide && !focus && tabs.length > 1 && (
+          {wide && !focus && tabs.length > 0 && (
             <nav className="tabs" aria-label="Відкриті файли">
               {tabs.map((t) => (
                 <span key={t} className={`tab ${t === current ? 'on' : ''} ${t === split ? 'beside' : ''}`} style={mineralStyle(mineralOf(t))}>
@@ -1224,6 +1248,9 @@ export default function App() {
                   </button>
                 </span>
               ))}
+              <button className={`tab-add ${newTab ? 'on' : ''}`} title={newTab ? 'Наступна нотатка відкриється новою вкладкою (натисніть ще раз, щоб скасувати)' : 'Відкрити наступну нотатку в новій вкладці'} aria-pressed={newTab} onClick={() => setNewTab((n) => !n)}>
+                <Plus size={14} />
+              </button>
             </nav>
           )}
           <span className="grow" />
@@ -1295,6 +1322,7 @@ export default function App() {
                 resolveUrl={(url) => resolveImage(vault, url, current)}
                 onReady={setEditor}
                 bible={bibleOn}
+                highlight={modOn('highlight')}
                 onCaretBible={setCaretRef}
                 readOnly={readOnly}
                 names={linkNames}
@@ -1389,6 +1417,7 @@ export default function App() {
           names={linkNames}
           embed={embedOf}
           bible={bibleOn}
+          highlight={modOn('highlight')}
           readOnly={readOnly}
           resolveUrl={(url) => resolveImage(vault, url, split)}
           onOpenLink={openLink}
@@ -1704,7 +1733,7 @@ export default function App() {
       {panel?.type === 'table' && <TableSheet dir={panel.dir} index={index} onOpen={openFile} onSet={setPropIn} onClose={close} />}
       {panel?.type === 'graph' && (
         <Suspense fallback={null}>
-          <Graph index={index} files={files} current={current && isNote(current) ? current : null} onOpen={openFile} onClose={close} />
+          <Graph index={index} files={files} current={current && isNote(current) ? current : null} onOpen={openFile} onCreate={(n) => void openLink(n)} onTag={(t) => setPanel({ type: "search", q: "#" + t })} onClose={close} />
         </Suspense>
       )}
       {panel?.type === 'trash' && <TrashSheet vault={vault} onRestore={restore} onPurge={(ids) => purgeTrash(vault, ids)} onClose={close} />}

@@ -2,28 +2,70 @@
 // Тягніть фон — рухати, коліщатко чи два пальці — масштаб, натисніть точку — побачите сусідів, ще раз — відкрити.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Crosshair, X } from 'lucide-react'
-import { outgoing, resolve, stem } from './md'
+import { outgoing, resolve, stem, tags as tagsOf } from './md'
 import { mineralOf } from './strata'
 
-type Props = { index: Map<string, string>; files: string[]; current: string | null; onOpen(path: string): void; onClose(): void }
-type Node = { id: string; x: number; y: number; vx: number; vy: number; deg: number; color: string }
+type Props = {
+  index: Map<string, string>
+  files: string[]
+  current: string | null
+  onOpen(path: string): void
+  /** натиснули «примарний» вузол — посилання на нотатку, якої ще немає */
+  onCreate(name: string): void
+  onTag(tag: string): void
+  onClose(): void
+}
+type Kind = 'note' | 'ghost' | 'tag' | 'file'
+type Node = { id: string; kind: Kind; label: string; x: number; y: number; vx: number; vy: number; deg: number; color: string }
 
-export function Graph({ index, files, current, onOpen, onClose }: Props) {
+// ![](картинка.png) і [текст](нотатка.md) — звичайні markdown-посилання теж є зв'язками
+const MD_LINK = /!?\[[^\]]*\]\(([^)\s]+)\)/g
+const decode = (s: string) => {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+export function Graph({ index, files, current, onOpen, onCreate, onTag, onClose }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [local, setLocal] = useState(!!current)
   const [picked, setPicked] = useState<string | null>(current)
   const [count, setCount] = useState({ nodes: 0, links: 0 })
+  const [show, setShow] = useState({ ghost: true, tags: false, files: false, orphans: true })
+  const flip = (k: keyof typeof show) => setShow((s) => ({ ...s, [k]: !s[k] }))
 
-  // Хто з ким пов'язаний
-  const { nodes, links } = useMemo(() => {
+  // Хто з ким пов'язаний: id — шлях нотатки, «?назва» — посилання без нотатки, «#тег», «файл:шлях»
+  const { nodes, links, kinds } = useMemo(() => {
     const all = new Map<string, Set<string>>()
+    const kinds = new Map<string, { kind: Kind; label: string }>()
+    const add = (a: string, b: string) => {
+      all.get(a)!.add(b)
+      if (!all.has(b)) all.set(b, new Set())
+    }
+    for (const path of index.keys()) all.set(path, new Set())
     for (const [path, text] of index) {
-      const to = new Set<string>()
-      for (const name of outgoing(text)) {
+      const names = new Set(outgoing(text))
+      for (const m of text.matchAll(MD_LINK)) if (!/^[a-z][a-z0-9+.-]*:/i.test(m[1])) names.add(decode(m[1].split('#')[0]))
+      for (const name of names) {
+        if (!name) continue
         const f = resolve(name, files)
-        if (f && f !== path && index.has(f)) to.add(f)
+        if (f && f === path) continue
+        if (f && index.has(f)) add(path, f)
+        else if (f && show.files) (add(path, 'файл:' + f), kinds.set('файл:' + f, { kind: 'file', label: f.split('/').pop()! }))
+        else if (!f && show.ghost && !/\.[a-z0-9]{2,4}$/i.test(name)) {
+          const g = '?' + name.toLowerCase()
+          add(path, g)
+          kinds.set(g, { kind: 'ghost', label: name })
+        }
       }
-      all.set(path, to)
+      if (show.tags)
+        for (const t of tagsOf(text)) {
+          const id = '#' + t.toLowerCase()
+          add(path, id)
+          kinds.set(id, { kind: 'tag', label: '#' + t })
+        }
     }
     let keep = new Set(all.keys())
     if (local && current && all.has(current)) {
@@ -33,9 +75,10 @@ export function Graph({ index, files, current, onOpen, onClose }: Props) {
         for (const [a, to] of all) for (const b of to) if (keep.has(a) || keep.has(b)) (keep.add(a), keep.add(b))
     }
     const links: [string, string][] = []
-    for (const [a, to] of all) if (keep.has(a)) for (const b of to) if (keep.has(b)) links.push([a, b])
-    return { nodes: [...keep], links }
-  }, [index, files, local, current])
+    const linked = new Set<string>()
+    for (const [a, to] of all) if (keep.has(a)) for (const b of to) if (keep.has(b)) (links.push([a, b]), linked.add(a), linked.add(b))
+    return { nodes: [...keep].filter((id) => show.orphans || linked.has(id)), links, kinds }
+  }, [index, files, local, current, show])
 
   useEffect(() => {
     const cv = canvas.current!
@@ -50,7 +93,8 @@ export function Graph({ index, files, current, onOpen, onClose }: Props) {
     nodes.forEach((id, i) => {
       const a = i * 2.39996
       const r = 18 * Math.sqrt(i + 1)
-      N.set(id, { id, x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, deg: 0, color: color(id) })
+      const k = kinds.get(id)
+      N.set(id, { id, kind: k?.kind ?? 'note', label: k?.label ?? stem(id), x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, deg: 0, color: k ? faint : color(id) })
     })
     const L = links.map(([a, b]) => [N.get(a)!, N.get(b)!] as const)
     for (const [a, b] of L) (a.deg++, b.deg++)
@@ -143,8 +187,15 @@ export function Graph({ index, files, current, onOpen, onClose }: Props) {
         ctx.globalAlpha = dim ? 0.25 : 1
         ctx.fillStyle = n.color
         ctx.beginPath()
-        ctx.arc(n.x, n.y, radius(n), 0, Math.PI * 2)
-        ctx.fill()
+        if (n.kind === 'tag') ctx.rect(n.x - radius(n), n.y - radius(n), radius(n) * 2, radius(n) * 2)
+        else ctx.arc(n.x, n.y, radius(n), 0, Math.PI * 2)
+        if (n.kind === 'ghost') {
+          // примарний вузол: порожнє кільце — нотатки ще немає
+          ctx.strokeStyle = faint
+          ctx.setLineDash([3 / view.k, 3 / view.k])
+          ctx.stroke()
+          ctx.setLineDash([])
+        } else ctx.fill()
         if (n.id === sel || n.id === current) {
           ctx.strokeStyle = text
           ctx.lineWidth = 2 / view.k
@@ -160,7 +211,7 @@ export function Graph({ index, files, current, onOpen, onClose }: Props) {
         if (!show || (sel && n.id !== sel && !near.has(n.id))) continue
         ctx.globalAlpha = 1
         ctx.fillStyle = n.id === sel ? text : faint
-        ctx.fillText(stem(n.id), n.x, n.y + radius(n) + 13 / view.k)
+        ctx.fillText(n.label, n.x, n.y + radius(n) + 13 / view.k)
       }
       ctx.restore()
     }
@@ -216,7 +267,7 @@ export function Graph({ index, files, current, onOpen, onClose }: Props) {
       if (pts.size) return
       if (moved > 6) return
       const n = hit(e.clientX, e.clientY)
-      if (n && n.id === sel) return onOpen(n.id)
+      if (n && n.id === sel) return n.kind === 'ghost' ? onCreate(n.label) : n.kind === 'tag' ? onTag(n.label.slice(1)) : onOpen(n.kind === 'file' ? n.id.slice(5) : n.id)
       sel = n?.id ?? null
       near = neighbours(sel)
       setPicked(sel)
@@ -248,7 +299,7 @@ export function Graph({ index, files, current, onOpen, onClose }: Props) {
       window.removeEventListener('resize', fit)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes, links])
+  }, [nodes, links, kinds])
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && (e.stopPropagation(), onClose())
@@ -263,24 +314,38 @@ export function Graph({ index, files, current, onOpen, onClose }: Props) {
         <div>
           <h3>Граф зв’язків</h3>
           <span>
-            {count.nodes} нотаток · {count.links} зв’язків
+            {count.nodes} точок · {count.links} зв’язків
           </span>
         </div>
-        {current && (
-          <button className={`chip ${local ? 'on' : ''}`} onClick={() => setLocal((l) => !l)} title="Лише ця нотатка й близькі до неї">
-            <Crosshair size={15} /> {local ? 'Довкола нотатки' : 'Усі нотатки'}
+        <div className="graph-chips">
+          {current && (
+            <button className={`chip ${local ? 'on' : ''}`} onClick={() => setLocal((l) => !l)} title="Лише ця нотатка й близькі до неї">
+              <Crosshair size={15} /> {local ? 'Довкола нотатки' : 'Усі нотатки'}
+            </button>
+          )}
+          <button className={`chip ${show.ghost ? 'on' : ''}`} onClick={() => flip('ghost')} title="Посилання [[…]] на нотатки, яких ще немає">
+            Не створені
           </button>
-        )}
+          <button className={`chip ${show.tags ? 'on' : ''}`} onClick={() => flip('tags')} title="Нотатки з однаковим #тегом зʼєднуються через тег">
+            Теги
+          </button>
+          <button className={`chip ${show.files ? 'on' : ''}`} onClick={() => flip('files')} title="Картинки й файли, вставлені в нотатки">
+            Вкладення
+          </button>
+          <button className={`chip ${show.orphans ? 'on' : ''}`} onClick={() => flip('orphans')} title="Нотатки без жодного зв’язку">
+            Окремі
+          </button>
+        </div>
         <button className="icon" aria-label="Закрити" onClick={onClose}>
           <X size={20} />
         </button>
       </header>
       {picked ? (
-        <button className="graph-pick" onClick={() => onOpen(picked)}>
-          Відкрити «{stem(picked)}»
+        <button className="graph-pick" onClick={() => (picked.startsWith('?') ? onCreate(kinds.get(picked)?.label ?? picked.slice(1)) : picked.startsWith('#') ? onTag(picked.slice(1)) : onOpen(picked.startsWith('файл:') ? picked.slice(5) : picked))}>
+          {picked.startsWith('?') ? `Створити «${kinds.get(picked)?.label}»` : picked.startsWith('#') ? `Нотатки з ${kinds.get(picked)?.label}` : `Відкрити «${kinds.get(picked)?.label ?? stem(picked)}»`}
         </button>
       ) : (
-        <p className="graph-hint">{count.nodes ? 'Натисніть точку — побачите її зв’язки' : 'Ще немає нотаток із посиланнями [[…]]'}</p>
+        <p className="graph-hint">{count.links ? 'Натисніть точку — побачите її зв’язки' : 'Зв’язків ще немає: пишіть [[назва нотатки]] у тексті — і між ними з’явиться лінія'}</p>
       )}
     </div>
   )

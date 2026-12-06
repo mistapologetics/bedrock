@@ -2425,6 +2425,20 @@ code {
   gap: 6px;
   background: var(--glass);
 }
+.graph-head .graph-chips {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  pointer-events: auto;
+}
+.graph-head {
+  align-items: flex-start;
+}
+.graph-head .chip.on {
+  border-color: var(--accent, currentColor);
+}
 .graph-head .icon {
   background: var(--glass);
   border: 1px solid var(--line);
@@ -4547,4 +4561,110 @@ textarea.input {
   border-radius: 12px;
   background: var(--surface);
   box-shadow: var(--shadow-pop);
+}
+
+/* ---------- Шлях у шапці: сталої довжини + «скопіювати» ---------- */
+.crumb-wrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+.crumb-wrap.fixed {
+  flex: none;
+  width: 220px;
+}
+.crumb-wrap.fixed .crumb {
+  width: 100%;
+  max-width: none;
+}
+.crumb-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumb-back {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.crumb-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: max-content;
+  max-width: min(420px, 80vw);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+}
+.crumb-pop code {
+  font: 500 12.5px/1.45 var(--ui);
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.tab-add {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--faint);
+}
+.tab-add:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.tab-add.on {
+  background: var(--m, var(--accent));
+  color: var(--bg);
+}
+
+/* ---------- Виділення кольором ---------- */
+.editor .hl {
+  border-radius: 3px;
+  padding: 0.05em 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.editor .hl-tag {
+  font-size: 0;
+}
+.editor .hl-eq {
+  opacity: 0.35;
+}
+.hl-pal {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+.hl-pal button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+}
+.hl-pal button:hover {
+  transform: scale(1.15);
+}
+.hl-pal button.none {
+  background: transparent;
+  color: var(--muted);
+  font: 600 15px/1 var(--ui);
+}
+.graph-head .chip:not(.on) {
+  opacity: 0.55;
 }

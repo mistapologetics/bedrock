@@ -25,6 +25,8 @@ type Props = {
   onReady?(api: EditorApi | null): void
   /** Модуль «Біблійні посилання» увімкнено */
   bible?: boolean
+  /** Модуль «Виділення кольором» увімкнено: біля виділеного тексту з'являється палітра */
+  highlight?: boolean
   onCaretBible?(ref: Ref | null): void
   /** Спільний сейф «лише читання» */
   readOnly?: boolean
@@ -35,6 +37,63 @@ type Props = {
   /** спільний сейф: редактор уміє приєднатися до кімнати наживо (сама кімната — в live) */
   collab?: boolean
   live?: LiveRoom | null
+}
+
+/** Кольори виділення. Пишемо в тексті як <mark style="background:…"> — Obsidian показує це так само. */
+export const HL_COLORS = [
+  { id: 'yellow', name: 'Жовтий', css: '#FDE04766' },
+  { id: 'green', name: 'Зелений', css: '#4ADE8055' },
+  { id: 'blue', name: 'Блакитний', css: '#60A5FA55' },
+  { id: 'pink', name: 'Рожевий', css: '#F472B655' },
+  { id: 'orange', name: 'Помаранчевий', css: '#FB923C66' },
+  { id: 'purple', name: 'Фіолетовий', css: '#C084FC55' },
+]
+const MARK_OPEN = /^<mark\b([^>]*)>$/i
+const markColor = (attrs: string) => /background(?:-color)?\s*:\s*([^;"']+)/i.exec(attrs)?.[1].trim() ?? HL_COLORS[0].css
+/** Пари <mark …>…</mark> усередині одного блоку: позиції тегів у документі. */
+function markPairs(parent: PMNode, start: number) {
+  const out: { open: number; close: number; css: string }[] = []
+  const stack: { open: number; css: string }[] = []
+  parent.forEach((child, offset) => {
+    if (child.type.name !== 'html') return
+    const v = String(child.attrs.value).trim()
+    const m = MARK_OPEN.exec(v)
+    if (m) stack.push({ open: start + offset, css: markColor(m[1]) })
+    else if (/^<\/mark>$/i.test(v)) {
+      const o = stack.pop()
+      if (o) out.push({ ...o, close: start + offset })
+    }
+  })
+  return out
+}
+// Світлий суцільний колір (з чужої нотатки) на темній темі «з'їдає» текст — тоді текст робимо темним
+function hlStyle(css: string) {
+  const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(css.trim())
+  if (!m) return `background:${css}`
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16))
+  const alpha = m[2] ? parseInt(m[2], 16) / 255 : 1
+  return alpha > 0.8 && 0.299 * r + 0.587 * g + 0.114 * b > 150 ? `background:${css};color:#1b1b1b` : `background:${css}`
+}
+const hlKey = new PluginKey<DecorationSet>('bedrock-highlight')
+function highlights(doc: PMNode) {
+  const out: Decoration[] = []
+  doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      for (const p of markPairs(node, pos + 1)) {
+        out.push(Decoration.inline(p.open + 1, p.close, { class: 'hl', style: hlStyle(p.css) }))
+        out.push(Decoration.node(p.open, p.open + 1, { class: 'hl-tag' }), Decoration.node(p.close, p.close + 1, { class: 'hl-tag' }))
+      }
+      return
+    }
+    // ==текст== (виділення в Obsidian) — жовте
+    if (!node.isText || !node.text?.includes('==')) return
+    for (const m of node.text.matchAll(/==([^=\n]+?)==/g)) {
+      const at = pos + m.index!
+      out.push(Decoration.inline(at + 2, at + m[0].length - 2, { class: 'hl', style: `background:${HL_COLORS[0].css}` }))
+      out.push(Decoration.inline(at, at + 2, { class: 'hl-eq' }), Decoration.inline(at + m[0].length - 2, at + m[0].length, { class: 'hl-eq' }))
+    }
+  })
+  return DecorationSet.create(doc, out)
 }
 
 export type Embed = { url: string; audio?: boolean } | { text: string }
@@ -138,16 +197,18 @@ function linkAtCaret(root: HTMLElement) {
   return null
 }
 
-export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, onCaretBible, readOnly = false, names = [], embed, collab: withCollab = false, live: room = null }: Props) {
+export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, highlight = false, onCaretBible, readOnly = false, names = [], embed, collab: withCollab = false, live: room = null }: Props) {
   const ref = useRef<HTMLDivElement>(null)
-  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed })
-  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed }
+  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, highlight })
+  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, highlight }
   const [ac, setAc] = useState<Ac | null>(null)
   const acRef = useRef<Ac | null>(null)
   acRef.current = ac
   const pick = useRef<(name: string) => void>(() => {})
   // модуль увімкнули чи роль змінилась — без перестворення редактора (щоб не загубити незбережене)
   const live = useRef<{ crepe: Crepe; ready: Promise<unknown> } | null>(null)
+  const paintRef = useRef<(css: string | null) => void>(() => {})
+  const [hl, setHl] = useState<{ x: number; y: number } | null>(null)
   useEffect(() => {
     const l = live.current
     if (!l) return
@@ -273,6 +334,16 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
             key,
             state: { init: (_, st) => embeds(st.doc), apply: (tr, old) => (tr.docChanged ? embeds(tr.doc) : old) },
             props: { decorations: (st) => key.getState(st) },
+          }),
+      ),
+    )
+    crepe.editor.use(
+      $prose(
+        () =>
+          new Plugin<DecorationSet>({
+            key: hlKey,
+            state: { init: (_, st) => highlights(st.doc), apply: (tr, old) => (tr.docChanged ? highlights(tr.doc) : old) },
+            props: { decorations: (st) => hlKey.getState(st) },
           }),
       ),
     )
@@ -405,9 +476,37 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
       }
     }
     const hover = (e: MouseEvent) => root.classList.toggle('link-hover', (e.ctrlKey || e.metaKey) && !!linkAt(e.clientX, e.clientY))
+    // Виділення кольором: обгортаємо виділене в <mark style="background:…">…</mark>; той самий колір знімає, інший — міняє
+    const paint = (css: string | null) => {
+      const v = view()
+      const { from, to, $from } = v.state.selection
+      if (from === to || !$from.sameParent(v.state.selection.$to) || !$from.parent.isTextblock) return
+      const html = v.state.schema.nodes.html
+      if (!html) return
+      const mark = (value: string) => html.create({ value })
+      const around = markPairs($from.parent, $from.start()).find((p) => p.open < from && p.close >= to)
+      let tr = v.state.tr
+      if (around) {
+        if (css && around.css !== css) tr = tr.setNodeMarkup(around.open, undefined, { value: `<mark style="background:${css}">` })
+        else tr = tr.delete(around.close, around.close + 1).delete(around.open, around.open + 1)
+      } else if (css) {
+        tr = tr.insert(to, mark('</mark>')).insert(from, mark(`<mark style="background:${css}">`))
+      }
+      v.dispatch(tr)
+      v.focus()
+    }
+    paintRef.current = paint
     let caret: string | null = null
     let caretRef: string | null = null
     const onSel = () => {
+      try {
+        const { from, to, $from, $to } = view().state.selection
+        const ok = cb.current.highlight && !cb.current.readOnly && from !== to && $from.sameParent($to) && $from.parent.isTextblock
+        const c = ok ? view().coordsAtPos(to) : null
+        setHl(c ? { x: c.left, y: c.bottom } : null)
+      } catch {
+        setHl(null)
+      }
       const name = linkAtCaret(root)
       if (name !== caret) cb.current.onCaretLink?.((caret = name))
       const ref = cb.current.bible ? refAtCaret(root) : null
@@ -471,6 +570,16 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
   return (
     <>
       <div className="editor" ref={ref} />
+      {hl && (
+        <div className="hl-pal" style={{ left: Math.max(8, Math.min(hl.x - 20, innerWidth - 232)), top: hl.y + 8 }} role="toolbar" aria-label="Виділити кольором" onMouseDown={(e) => e.preventDefault()}>
+          {HL_COLORS.map((c) => (
+            <button key={c.id} title={c.name} aria-label={c.name} style={{ background: c.css }} onClick={() => paintRef.current(c.css)} />
+          ))}
+          <button className="none" title="Зняти виділення" aria-label="Зняти виділення" onClick={() => paintRef.current(null)}>
+            ×
+          </button>
+        </div>
+      )}
       {ac && (
         <ul className="ac" style={{ left: Math.max(8, Math.min(ac.x, innerWidth - 268)), top: ac.y + 6 }} role="listbox" onMouseDown={(e) => e.preventDefault()}>
           {ac.list.map((n, i) => (

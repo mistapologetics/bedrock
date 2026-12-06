@@ -28,14 +28,16 @@ export function outgoing(md: string) {
 }
 
 export function tags(md: string) {
-  const out = new Set<string>()
+  // регістр зберігаємо («#Бог» лишається «#Бог»); #бог і #Бог — той самий тег
+  const seen = new Map<string, string>()
+  const add = (t: string) => seen.has(t.toLowerCase()) || seen.set(t.toLowerCase(), t)
   const clean = md.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
-  for (const m of clean.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) if (!/^\d+$/.test(m[1])) out.add(m[1].toLowerCase())
+  for (const m of clean.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) if (!/^\d+$/.test(m[1])) add(m[1])
   // теги з властивостей: tags: [a, b] або теги: …
   if (md.startsWith('---'))
     for (const p of splitFrontmatter(md).props)
-      if (/^(tags|теги)$/i.test(p.key)) for (const t of p.value.split(',')) if (t.trim()) out.add(t.trim().replace(/^#/, '').toLowerCase())
-  return [...out]
+      if (/^(tags|теги)$/i.test(p.key)) for (const t of p.value.split(',')) if (t.trim()) add(t.trim().replace(/^#/, ''))
+  return [...seen.values()]
 }
 
 export function headings(md: string) {
@@ -50,9 +52,15 @@ export function headings(md: string) {
 }
 
 // Знайти файл за назвою з посилання (без урахування регістру; спершу нотатки).
+// Розуміє й «Назва», і «Папка/Назва», і «Назва.md», і «/Папка/Назва» (як Obsidian); регістр і форма Unicode не важливі.
+const fold = (s: string) => s.normalize('NFC').toLowerCase()
 export function resolve(name: string, files: string[]) {
-  const n = name.toLowerCase()
-  const byStem = files.filter((f) => stem(f).toLowerCase() === n || baseName(f).toLowerCase() === n || f.toLowerCase() === n)
+  const n = fold(name.trim().replace(/\\/g, '/').replace(/^\/+/, ''))
+  const bare = n.replace(/\.md$/, '')
+  const byStem = files.filter((f) => {
+    const p = fold(f)
+    return fold(stem(f)) === bare || fold(baseName(f)) === n || p === n || p === bare + '.md' || (bare.includes('/') && p.endsWith('/' + bare + '.md'))
+  })
   return byStem.find(isNote) ?? byStem[0]
 }
 

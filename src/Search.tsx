@@ -49,10 +49,10 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
       const all = new Map<string, number>()
       for (const t of index.values()) for (const x of tags(t)) all.set(x, (all.get(x) ?? 0) + 1)
       const tagRows: Row[] = [...all]
-        .filter(([t]) => t.startsWith(tag) && t !== tag)
+        .filter(([t]) => t.toLowerCase().startsWith(tag) && t.toLowerCase() !== tag)
         .slice(0, 8)
         .map(([t, n]) => ({ key: 'tag:' + t, group: 'Теги', label: '#' + t, hint: String(n), icon: <Hash size={17} />, run: () => setQ('#' + t) }))
-      const notes = [...index].filter(([, t]) => tags(t).includes(tag)).map(([p]) => fileRow(p, `Нотатки з #${tag}`))
+      const notes = [...index].filter(([, t]) => tags(t).some((x) => x.toLowerCase() === tag)).map(([p]) => fileRow(p, `Нотатки з #${tag}`))
       return [...tagRows, ...notes]
     }
 

@@ -71,9 +71,9 @@ export function Home(p: Props) {
     </div>
   )
   const topTags = (() => {
-    const c = new Map<string, number>()
-    for (const t of p.index.values()) for (const x of tags(t)) c.set(x, (c.get(x) ?? 0) + 1)
-    return [...c].sort((a, b) => b[1] - a[1]).slice(0, 8)
+    const c = new Map<string, [string, number]>()
+    for (const t of p.index.values()) for (const x of tags(t)) c.set(x.toLowerCase(), [c.get(x.toLowerCase())?.[0] ?? x, (c.get(x.toLowerCase())?.[1] ?? 0) + 1])
+    return [...c.values()].sort((a, b) => b[1] - a[1]).slice(0, 8)
   })()
 
   const capture = async (e?: React.SyntheticEvent) => {

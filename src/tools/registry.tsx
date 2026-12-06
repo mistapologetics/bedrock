@@ -1,7 +1,7 @@
 // Модулі Бедрока: що є, як групуються в «Модулях» і чим відкриваються.
 // Модуль вмикається в налаштуваннях сейфу — вимкнений не з'являється ніде.
 import { lazy, type ComponentType, type ReactNode } from 'react'
-import { BookMarked, BookOpenCheck, CalendarRange, Columns3, FileText, Languages, Layers, Mic, MonitorPlay, Repeat } from 'lucide-react'
+import { BookMarked, BookOpenCheck, CalendarRange, Columns3, FileText, Highlighter, Languages, Layers, Mic, MonitorPlay, Repeat } from 'lucide-react'
 import type { TranslationId } from '../bible'
 import type { Vault } from '../vault'
 
@@ -51,6 +51,7 @@ export const TOOLS: ToolDef[] = [
   { id: 'timeline', group: 'study', name: 'Хронологія', about: 'Нотатки з властивістю «дата» або «період» вишиковуються на шкалі часу. Підходить для історії, біографій, подій.', icon: icon(CalendarRange), view: lazy(() => import('./Timeline')) },
   { id: 'dict', group: 'study', name: 'Словник', about: 'Значення слова в одній картці: англійські слова, грецькі й гебрейські (номери Стронга), українські — посилання на тлумачні словники.', icon: icon(Languages), view: lazy(() => import('./Dictionary')) },
   { id: 'pdf', group: 'study', name: 'PDF з цитатами', about: 'PDF у сейфі відкривається у читалці: виділіть текст — і він ляже цитатою в нотатку з номером сторінки.', icon: icon(FileText) },
+  { id: 'highlight', group: 'study', name: 'Виділення кольором', about: 'Виділіть текст у нотатці — біля нього з’явиться палітра з шести кольорів. У файлі це <mark>…</mark>, тож в Obsidian колір теж видно.', icon: icon(Highlighter) },
   { id: 'parallels', group: 'bible', name: 'Паралелі в колонках', about: 'Кілька уривків поруч («Мт 5:3-12; Лк 6:20-23») або один уривок у різних перекладах — і вставити в нотатку.', icon: icon(Columns3), view: lazy(() => import('./Parallels')) },
   { id: 'plan', group: 'bible', name: 'План читання', about: 'Уся Біблія за рік або Новий Завіт за 90 днів: читання на сьогодні, позначки й серія днів. План — звичайна нотатка зі списком.', icon: icon(BookOpenCheck), view: lazy(() => import('./ReadingPlan')) },
   { id: 'habits', group: 'daily', name: 'Звички', about: 'Щоденні звички з позначками, серіями й картою за 12 тижнів. Усе зберігається в нотатці «Звички».', icon: icon(Repeat), view: lazy(() => import('./Habits')) },
