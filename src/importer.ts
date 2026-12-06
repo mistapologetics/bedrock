@@ -1,35 +1,102 @@
-// Імпорт нотаток: архів з Notion (Markdown & CSV), Google Keep (Google Takeout), будь-який .zip з .md
+// Імпорт нотаток: архів з Notion (Markdown & CSV), Google Keep (Google Takeout), будь-який .zip або .rar з .md
 // (наприклад, сейф Obsidian) або просто вибрані .md/.txt файли. Усе лягає в окрему папку, нічого не перезаписується.
-import { unzip } from 'fflate'
+//
+// Архів ніколи не читається цілком: спершу дивимось лише перелік файлів, відкидаємо службове
+// (.obsidian, .git, venv, node_modules…) і розпаковуємо тільки те, що справді потрібне, по одному файлу.
+import { openArchive, type Archive } from './archive'
 import { dirName, freeName, join, type Vault } from './vault'
 import { stringifyFrontmatter, type Prop } from './md'
 
 export type ImportKind = 'notion' | 'keep' | 'files'
-export type ImportResult = { kind: ImportKind; folder: string; notes: number; other: number; skipped: number }
+export type ImportResult = { kind: ImportKind; folder: string; notes: number; other: number; skipped: number; ignored: number }
+export type Progress = { text: string; done?: number; total?: number }
+export type ImportOptions = { onProgress?: (p: Progress) => void; signal?: AbortSignal }
 
 const TEXT_DEC = new TextDecoder()
 // у посиланні на картинку кодуємо лише пробіли й дужки — як робить сам Бедрок
 const linkPath = (p: string) => p.replace(/[ ()]/g, encodeURIComponent)
-const KEEP_EXT = /\.(md|txt|canvas|excalidraw|png|jpe?g|webp|gif|pdf)$/i
+const KEEP_EXT = /\.(md|markdown|txt|canvas|excalidraw|png|jpe?g|webp|gif|pdf)$/i
 const NOTION_ID = /\s[0-9a-f]{32}(?=(\.[a-z0-9]+)?$)/i
-const unz = (buf: Uint8Array) => new Promise<Record<string, Uint8Array>>((ok, bad) => unzip(buf, (e, r) => (e ? bad(e) : ok(r))))
+const KEEP_NOTE = /(^|\/)Keep\/[^/]+\.json$/i
+const KEEP_MEDIA = /(^|\/)Keep\/[^/]+\.(png|jpe?g|webp|gif)$/i
 const clean = (s: string) => s.replace(/[\\:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 120) || 'Без назви'
 
-// У Notion усередині архіву бувають ще архіви (великі експорти) — розгортаємо
-async function expand(files: Record<string, Uint8Array>) {
-  const out: Record<string, Uint8Array> = {}
-  for (const [p, b] of Object.entries(files)) {
-    if (/\.zip$/i.test(p)) Object.assign(out, await unz(b).catch(() => ({})))
-    else out[p] = b
+// Межі, щоб один «важкий» архів не поклав сторінку чи комп'ютер
+const MAX_TEXT = 10 * 1024 ** 2 // одна нотатка
+const MAX_FILE = 100 * 1024 ** 2 // одна картинка чи PDF
+const MAX_TOTAL = 1024 ** 3 // усе разом
+const capOf = (rel: string) => (/\.(md|markdown|txt|canvas|excalidraw|json)$/i.test(rel) ? MAX_TEXT : MAX_FILE)
+
+// ---------- Що читати, а що ні ----------
+
+/** Один файл «звідти, де його взяли»: з архіву чи просто вибраний. */
+type Src = {
+  /** шлях усередині архіву — за ним файл дістають */
+  key: string
+  /** шлях у новій папці (без спільного кореня) */
+  rel: string
+  size: number
+  readable: boolean
+  arc?: Archive
+  get: () => Promise<Blob>
+}
+
+const JUNK = /^(node_modules|site-packages|dist-packages|__pycache__|__MACOSX|\$RECYCLE\.BIN|System Volume Information)$/i
+
+/** Папки зі «своїм» середовищем: Python-venv (поруч із pyvenv.cfg) і conda. Їхній вміст — не нотатки. */
+function envDirs(paths: string[]) {
+  const dirs = new Set<string>()
+  for (const p of paths) {
+    const m = /^(.*\/)?(pyvenv\.cfg)$/.exec(p) ?? /^(.*\/)?conda-meta\//.exec(p)
+    if (m?.[1]) dirs.add(m[1])
   }
-  return out
+  return [...dirs]
+}
+const isJunk = (rel: string, env: string[]) => rel.split('/').some((s) => s.startsWith('.') || JUNK.test(s)) || env.some((d) => rel.startsWith(d))
+
+function fromArchive(a: Archive): Src[] {
+  return a.items.map((it) => ({ key: it.path, rel: it.path, size: it.size, readable: it.readable, arc: a, get: () => a.get(it.path) }))
+}
+
+/** Великі експорти Notion — це архів з архівами («Part-1.zip»…). Розгортаємо лише тоді, коли в архіві більше нічого немає. */
+async function expandNested(list: Src[], opened: Archive[]) {
+  const real = list.filter((s) => !isJunk(s.rel, []))
+  if (!real.length || !real.every((s) => /\.(zip|rar)$/i.test(s.rel))) return list
+  const out: Src[] = []
+  for (const s of real) {
+    try {
+      const a = await openArchive(await s.get(), s.rel)
+      if (a) opened.push(a), out.push(...fromArchive(a))
+    } catch {
+      /* внутрішній архів пошкоджено — беремо решту */
+    }
+  }
+  return out.length ? out : list
+}
+
+/** Спільний кореневий каталог («Obsidian Vault/», «Export-…/») прибираємо. Повертає його назву. */
+function stripRoot(list: Src[]) {
+  const roots = new Set(list.map((s) => s.rel.split('/')[0]))
+  if (roots.size !== 1 || !list.every((s) => s.rel.includes('/'))) return ''
+  const root = [...roots][0]
+  for (const s of list) s.rel = s.rel.slice(root.length + 1)
+  return root
 }
 
 function detect(paths: string[]): ImportKind {
-  if (paths.some((p) => /(^|\/)Keep\/[^/]+\.json$/i.test(p))) return 'keep'
+  if (paths.some((p) => KEEP_NOTE.test(p))) return 'keep'
   if (paths.some((p) => NOTION_ID.test(p.split('/').pop() ?? ''))) return 'notion'
   return 'files'
 }
+
+/** Які файли потрібні для кожного виду. Решту навіть не розпаковуємо. */
+const WANT: Record<ImportKind, (rel: string) => boolean> = {
+  keep: (rel) => KEEP_NOTE.test(rel) || KEEP_MEDIA.test(rel),
+  notion: (rel) => KEEP_EXT.test(rel),
+  files: (rel) => KEEP_EXT.test(rel),
+}
+
+// ---------- Запис ----------
 
 async function writeText(v: Vault, path: string, text: string) {
   if (dirName(path)) await v.mkdir(dirName(path))
@@ -38,10 +105,18 @@ async function writeText(v: Vault, path: string, text: string) {
   const free = await freeName(v, dirName(path), name, ext)
   await v.write(free, text)
 }
-async function writeBin(v: Vault, path: string, data: Uint8Array) {
+async function writeBin(v: Vault, path: string, data: Blob) {
   if (dirName(path)) await v.mkdir(dirName(path))
   if (await v.exists(path)) return
-  await v.writeBlob(path, new Blob([data as BlobPart]))
+  await v.writeBlob(path, data)
+}
+
+type Ctx = {
+  v: Vault
+  folder: string
+  r: ImportResult
+  /** прочитати файл; null — його пропущено (завеликий, пошкоджений, не влізло в ліміт) */
+  read: (s: Src) => Promise<Blob | null>
 }
 
 // ---------- Google Keep ----------
@@ -59,15 +134,16 @@ type KeepNote = {
   attachments?: { filePath: string }[]
 }
 
-async function fromKeep(v: Vault, files: Record<string, Uint8Array>, folder: string): Promise<ImportResult> {
-  const r: ImportResult = { kind: 'keep', folder, notes: 0, other: 0, skipped: 0 }
-  const media = new Map<string, Uint8Array>()
-  for (const [p, b] of Object.entries(files)) if (/\/Keep\/[^/]+\.(png|jpe?g|webp|gif)$/i.test('/' + p)) media.set(p.split('/').pop()!, b)
-  for (const [p, b] of Object.entries(files)) {
-    if (!/(^|\/)Keep\/[^/]+\.json$/i.test(p)) continue
+async function fromKeep(list: Src[], { v, folder, r, read }: Ctx) {
+  const media = new Map<string, Src>()
+  for (const s of list) if (KEEP_MEDIA.test(s.rel)) media.set(s.rel.split('/').pop()!, s)
+  for (const s of list) {
+    if (!KEEP_NOTE.test(s.rel)) continue
+    const blob = await read(s)
+    if (!blob) continue
     let n: KeepNote
     try {
-      n = JSON.parse(TEXT_DEC.decode(b))
+      n = JSON.parse(await blob.text())
     } catch {
       r.skipped++
       continue
@@ -86,18 +162,18 @@ async function fromKeep(v: Vault, files: Record<string, Uint8Array>, folder: str
     if (n.isArchived) props.push({ key: 'архів', value: 'так' })
     const pics: string[] = []
     for (const a of n.attachments ?? []) {
-      const file = media.get(a.filePath.split('/').pop() ?? '')
+      const name = a.filePath.split('/').pop() ?? ''
+      const src = media.get(name)
+      const file = src && (await read(src))
       if (!file) continue
-      const path = join(folder, 'Вкладення', a.filePath.split('/').pop()!)
-      await writeBin(v, path, file)
-      pics.push(`![](${linkPath('Вкладення/' + a.filePath.split('/').pop())})`)
+      await writeBin(v, join(folder, 'Вкладення', name), file)
+      pics.push(`![](${linkPath('Вкладення/' + name)})`)
       r.other++
     }
     const text = stringifyFrontmatter(props) + (stringifyFrontmatter(props) ? '\n' : '') + body + (pics.length ? '\n\n' + pics.join('\n') : '') + '\n'
     await writeText(v, join(folder, n.isArchived ? 'Архів' : '', title + '.md'), text)
     r.notes++
   }
-  return r
 }
 
 // ---------- Notion ----------
@@ -114,20 +190,15 @@ const notionClean = (p: string) =>
     .map((s) => clean(s.replace(NOTION_ID, '')))
     .join('/')
 
-async function fromNotion(v: Vault, files: Record<string, Uint8Array>, folder: string): Promise<ImportResult> {
-  const r: ImportResult = { kind: 'notion', folder, notes: 0, other: 0, skipped: 0 }
-  // спільний корінь архіву (часто «Export-…/») прибираємо
-  const paths = Object.keys(files).filter((p) => !p.endsWith('/'))
-  const roots = new Set(paths.map((p) => p.split('/')[0]))
-  const strip = roots.size === 1 && paths.every((p) => p.includes('/')) ? [...roots][0].length + 1 : 0
-  for (const [raw, b] of Object.entries(files)) {
-    if (raw.endsWith('/')) continue
-    const rel = raw.slice(strip)
+async function fromNotion(list: Src[], { v, folder, r, read }: Ctx) {
+  for (const s of list) {
+    const rel = s.rel
     const target = join(folder, notionClean(rel))
-    if (/\.md$/i.test(rel)) {
-      let md = TEXT_DEC.decode(b)
+    if (/\.(md|markdown)$/i.test(rel)) {
+      const blob = await read(s)
+      if (!blob) continue
       // [Назва](Назва%20abc….md) → [[Назва]]; картинки — на очищені шляхи
-      md = md.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (all, bang: string, label: string, href: string) => {
+      const md = (await blob.text()).replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (all, bang: string, label: string, href: string) => {
         if (/^[a-z]+:/i.test(href)) return all
         const path = notionClean(decodeSafe(href))
         if (bang) return `![${label}](${linkPath(path)})`
@@ -137,53 +208,136 @@ async function fromNotion(v: Vault, files: Record<string, Uint8Array>, folder: s
         }
         return all
       })
-      await writeText(v, target, md)
+      await writeText(v, target.replace(/\.markdown$/i, '.md'), md)
       r.notes++
     } else if (/\.csv$/i.test(rel)) {
       // бази Notion: кожен рядок і так є окремою .md-сторінкою — таблицю показує сам Бедрок
       r.skipped++
     } else if (KEEP_EXT.test(rel)) {
-      await writeBin(v, target, b)
+      const blob = await read(s)
+      if (!blob) continue
+      if (/\.(txt|canvas|excalidraw)$/i.test(rel)) await writeText(v, target, await blob.text())
+      else await writeBin(v, target, blob)
       r.other++
     } else r.skipped++
   }
-  return r
 }
 
 // ---------- Звичайні файли (.md з будь-якої програми, сейф Obsidian) ----------
-async function fromFiles(v: Vault, files: Record<string, Uint8Array>, folder: string): Promise<ImportResult> {
-  const r: ImportResult = { kind: 'files', folder, notes: 0, other: 0, skipped: 0 }
-  for (const [p, b] of Object.entries(files)) {
-    if (p.endsWith('/') || p.split('/').some((s) => s.startsWith('.') || s === '__MACOSX')) continue
-    if (!KEEP_EXT.test(p)) {
+async function fromFiles(list: Src[], { v, folder, r, read }: Ctx) {
+  for (const s of list) {
+    if (!KEEP_EXT.test(s.rel)) {
       r.skipped++
       continue
     }
-    const target = join(folder, p.split('/').map(clean).join('/'))
-    if (/\.txt$/i.test(p)) await writeText(v, target.replace(/\.txt$/i, '.md'), TEXT_DEC.decode(b))
-    else if (/\.(md|canvas|excalidraw)$/i.test(p)) await writeText(v, target, TEXT_DEC.decode(b))
-    else await writeBin(v, target, b)
-    if (/\.(md|txt)$/i.test(p)) r.notes++
+    const blob = await read(s)
+    if (!blob) continue
+    const target = join(folder, s.rel.split('/').map(clean).join('/'))
+    if (/\.(txt|markdown)$/i.test(s.rel)) await writeText(v, target.replace(/\.(txt|markdown)$/i, '.md'), await blob.text())
+    else if (/\.(md|canvas|excalidraw)$/i.test(s.rel)) await writeText(v, target, await blob.text())
+    else await writeBin(v, target, blob)
+    if (/\.(md|markdown|txt)$/i.test(s.rel)) r.notes++
     else r.other++
   }
-  return r
 }
 
-/** Імпортувати вибрані файли (один .zip або кілька .md/.txt). */
-export async function importFiles(v: Vault, picked: File[]): Promise<ImportResult> {
-  let files: Record<string, Uint8Array> = {}
-  for (const f of picked) {
-    const b = new Uint8Array(await f.arrayBuffer())
-    if (/\.zip$/i.test(f.name)) Object.assign(files, await unz(b))
-    else files[f.webkitRelativePath || f.name] = b
+/** Імпортувати вибрані файли: .zip, .rar або кілька .md/.txt. */
+export async function importFiles(v: Vault, picked: File[], opts: ImportOptions = {}): Promise<ImportResult> {
+  const { onProgress, signal } = opts
+  let last = 0
+  const say = (text: string, done?: number, total?: number) => {
+    const now = performance.now()
+    if (done !== undefined && total !== undefined && done < total && now - last < 80) return // не частіше за ~12 разів на секунду
+    last = now
+    onProgress?.({ text, done, total })
   }
-  files = await expand(files)
-  const kind = detect(Object.keys(files))
-  const base = kind === 'keep' ? 'Google Keep' : kind === 'notion' ? 'Notion' : 'Імпорт'
-  let folder = base
-  for (let i = 2; await v.exists(folder); i++) folder = `${base} ${i}`
-  await v.mkdir(folder)
-  if (kind === 'keep') return fromKeep(v, files, folder)
-  if (kind === 'notion') return fromNotion(v, files, folder)
-  return fromFiles(v, files, folder)
+  const check = () => {
+    if (signal?.aborted) throw new DOMException('Скасовано', 'AbortError')
+  }
+  const opened: Archive[] = []
+  const stop = () => opened.forEach((a) => a.close())
+  signal?.addEventListener('abort', stop)
+  try {
+    say('Читаю перелік файлів…')
+    let all: Src[] = []
+    for (const f of picked) {
+      check()
+      const a = await openArchive(f, f.name)
+      if (a) opened.push(a), all.push(...fromArchive(a))
+      else {
+        const rel = f.webkitRelativePath || f.name
+        all.push({ key: rel, rel, size: f.size, readable: true, get: async () => f })
+      }
+    }
+    check()
+    all = await expandNested(all, opened)
+
+    // службове (.obsidian, .git, venv, node_modules…) відкидаємо, навіть не дивлячись усередину
+    const env = envDirs(all.map((s) => s.rel))
+    const live = all.filter((s) => !isJunk(s.rel, env))
+    const ignored = all.length - live.length
+    const root = stripRoot(live)
+    const kind = detect(live.map((s) => s.rel))
+
+    // що з цього справді потрібне і влізає в межі
+    const chosen = new Set<Src>()
+    let budget = 0
+    for (const s of live) {
+      if (!WANT[kind](s.rel) || !s.readable || s.size > capOf(s.rel) || budget + s.size > MAX_TOTAL) continue
+      budget += s.size
+      chosen.add(s)
+    }
+    if (!chosen.size) {
+      const kinds = new Map<string, number>()
+      for (const s of live) {
+        const ext = /\.([a-z0-9]{1,6})$/i.exec(s.rel)?.[1]?.toLowerCase() ?? 'без розширення'
+        kinds.set(ext, (kinds.get(ext) ?? 0) + 1)
+      }
+      const found = [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([e, n]) => `${e === 'без розширення' ? e : '.' + e} — ${n}`).join(', ')
+      throw new Error(
+        !live.length
+          ? 'В архіві лише службові файли (.obsidian, venv, node_modules…) — нотаток немає'
+          : `Не знайшов нічого, що можна імпортувати (потрібні .md, .txt, зображення чи PDF). В архіві є: ${found}.`,
+      )
+    }
+
+    // для .rar потрібне розпаковується заздалегідь, у воркері
+    const byArc = new Map<Archive, string[]>()
+    for (const s of chosen) if (s.arc?.kind === 'rar') byArc.set(s.arc, [...(byArc.get(s.arc) ?? []), s.key])
+    for (const [a, keys] of byArc) {
+      check()
+      say('Розпаковую .rar…')
+      await a.prepare(keys, (done, total) => say('Розпаковую .rar…', done, total))
+    }
+
+    const base = kind === 'keep' ? 'Google Keep' : kind === 'notion' ? 'Notion' : root && picked.length === 1 ? clean(root) : 'Імпорт'
+    let folder = base
+    for (let i = 2; await v.exists(folder); i++) folder = `${base} ${i}`
+    await v.mkdir(folder)
+
+    const r: ImportResult = { kind, folder, notes: 0, other: 0, skipped: 0, ignored }
+    let used = 0
+    const read = async (s: Src) => {
+      check()
+      say(`Записую «${s.rel.split('/').pop()}»`, ++used, chosen.size)
+      if (!chosen.has(s)) {
+        r.skipped++
+        return null
+      }
+      try {
+        return await s.get()
+      } catch {
+        r.skipped++
+        return null
+      }
+    }
+    const ctx: Ctx = { v, folder, r, read }
+    if (kind === 'keep') await fromKeep(live, ctx)
+    else if (kind === 'notion') await fromNotion(live, ctx)
+    else await fromFiles(live, ctx)
+    return r
+  } finally {
+    signal?.removeEventListener('abort', stop)
+    stop()
+  }
 }

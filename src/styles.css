@@ -3539,6 +3539,39 @@ code {
 .import-how b {
   color: var(--text);
 }
+/* хід імпорту */
+.import-run {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+}
+.import-run .btn {
+  align-self: flex-start;
+}
+.import-run p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.plan-bar.busy i {
+  width: 32%;
+  animation: import-busy 1.3s ease-in-out infinite;
+}
+@keyframes import-busy {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-bar.busy i {
+    animation: none;
+    width: 100%;
+    opacity: 0.45;
+  }
+}
 label.btn.disabled {
   opacity: 0.6;
   pointer-events: none;

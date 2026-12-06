@@ -64,6 +64,7 @@ import { captureInvite, createVault, deleteVault, dropInvite, listVaults, loginU
 import { codecFor, loadMaster, saveMaster, type VaultKeys } from './crypto'
 import { InviteSheet } from './Share'
 import { PublishSheet, PushToggle, PUBLISHED_PROP } from './Publish'
+import { ImportSheet } from './ImportSheet'
 import { pushEnabled, reminderKey, uploadReminders } from './cloud'
 import type { LiveRoom } from './live'
 import { GROUPS, TOOLS, toolById, type ToolCtx } from './tools/registry'
@@ -139,7 +140,6 @@ export default function App() {
   const [tabs, setTabs] = useState<string[]>([])
   const [split, setSplit] = useState<string | null>(null)
   const [splitRev, setSplitRev] = useState(0)
-  const [importing, setImporting] = useState(false)
   const [typing, setTyping] = useState(false)
   const [caretLink, setCaretLink] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; open?: string; action?: { label: string; run(): void } } | null>(null)
@@ -1060,7 +1060,7 @@ export default function App() {
     { id: 'modules', label: 'Модулі', icon: <Puzzle size={17} />, run: () => setPanel({ type: 'modules' }) },
     ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
-    { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
+    { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .zip, .rar, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
     { id: 'zip', label: 'Завантажити весь сейф (.zip)', icon: <Archive size={17} />, run: downloadZip },
     { id: 'refresh', label: 'Перечитати файли', icon: <RefreshCw size={17} />, run: refresh },
     { id: 'close', label: 'Закрити сейф', icon: <LogOut size={17} />, run: closeVault },
@@ -1693,51 +1693,13 @@ export default function App() {
         </Sheet>
       )}
       {panel?.type === 'import' && (
-        <Sheet onClose={close} title="Імпорт нотаток">
-          <div className="sheet-body import">
-            <p className="hint">Виберіть архів або файли — Бедрок сам розпізнає, звідки вони. Усе потрапить в окрему папку, ваші нотатки не зміняться.</p>
-            <ul className="import-how">
-              <li>
-                <b>Notion</b> — Settings → Export all workspace content → формат <i>Markdown & CSV</i>. Виберіть отриманий .zip.
-              </li>
-              <li>
-                <b>Google Keep</b> — takeout.google.com → лише «Keep» → завантажте .zip.
-              </li>
-              <li>
-                <b>Obsidian, Bear, Joplin, інші</b> — .zip з .md-файлами або кілька .md/.txt. (Папку Obsidian можна й просто відкрити як сейф.)
-              </li>
-            </ul>
-            <label className={`btn primary big wide ${importing ? 'disabled' : ''}`}>
-              <FileInput size={18} /> {importing ? 'Імпортую…' : 'Вибрати .zip або файли'}
-              <input
-                type="file"
-                hidden
-                multiple
-                disabled={importing}
-                accept=".zip,.md,.txt,.markdown,application/zip"
-                onChange={async (e) => {
-                  const picked = [...(e.target.files ?? [])]
-                  e.target.value = ''
-                  if (!picked.length || !vault) return
-                  setImporting(true)
-                  try {
-                    const { importFiles } = await import('./importer')
-                    const r = await importFiles(vault, picked)
-                    await load(vault)
-                    close()
-                    revealInNav(r.folder + '/x')
-                    say(`Імпортовано в «${r.folder}»: нотаток — ${r.notes}${r.other ? `, інших файлів — ${r.other}` : ''}${r.skipped ? `, пропущено — ${r.skipped}` : ''}`)
-                    syncSoon()
-                  } catch (x) {
-                    say('Не вдалося прочитати файли: ' + (x as Error).message)
-                  } finally {
-                    setImporting(false)
-                  }
-                }}
-              />
-            </label>
-          </div>
-        </Sheet>
+        <ImportSheet
+          vault={vault}
+          onClose={close}
+          reload={async () => void (await load(vault))}
+          onDone={(r) => (revealInNav(r.folder + '/x'), syncSoon())}
+          say={say}
+        />
       )}
       {panel?.type === 'table' && <TableSheet dir={panel.dir} index={index} onOpen={openFile} onSet={setPropIn} onClose={close} />}
       {panel?.type === 'graph' && (

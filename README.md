@@ -60,6 +60,7 @@ npm.cmd run dev
 | `src/tasks.ts` | Завдання з датою й нагадування |
 | `src/Extras.tsx` | Шторки «Кошик», «Історія», «Нагадати», панель над клавіатурою |
 | `src/exporter.ts` | Увесь сейф у .zip |
+| `src/importer.ts`, `src/archive.ts`, `src/rar.worker.ts` | Імпорт нотаток: .zip/.rar читаються по частинах (центральний каталог + лише потрібні файли), .rar — у воркері через WASM |
 | `src/md.ts` | Посилання, теги, заголовки; прибирає зайве екранування, щоб файли були сумісні з Obsidian |
 | `src/NoteEditor.tsx` | Редактор Milkdown Crepe, підсвічування й відкриття `[[посилань]]` |
 | `src/Navigator.tsx`, `src/Search.tsx`, `src/Create.tsx` | Пласти, пошук і створення (шторки) |
