@@ -156,7 +156,7 @@ async function conflictPath(v: Vault, path: string) {
   return freeName(v, dirName(path), `${stem} (конфлікт ${stamp})`, ext)
 }
 
-export type SyncReport = { pulled: string[]; pushed: number; conflicts: string[]; merged: string[]; tooBig: string[] }
+export type SyncReport = { pulled: string[]; pushed: number; conflicts: string[]; merged: string[]; tooBig: string[]; failed: string[] }
 /** Сервер не приймає файл більший за 8 МБ (у зашифрованому вигляді, тобто ~6 МБ самого файлу) — і відхиляє через нього весь запит. */
 const MAX_CLOUD_FILE = 8 * 1024 * 1024 - 1024
 export type SyncHooks = {
@@ -179,7 +179,7 @@ const TEXT = /\.(md|txt)$/i
 const bkey = (vault: number, path: string) => `${vault}\u0000${path}`
 
 export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Promise<SyncReport> {
-  const report: SyncReport = { pulled: [], pushed: 0, conflicts: [], merged: [], tooBig: [] }
+  const report: SyncReport = { pulled: [], pushed: 0, conflicts: [], merged: [], tooBig: [], failed: [] }
   const newBases = new Map<string, string>()
   const remember = (path: string, plain?: string) => {
     if (plain !== undefined && TEXT.test(path) && plain.length < 1_000_000) newBases.set(path, plain)
@@ -285,7 +285,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
   let since = Math.max(0, link.lastRev - OVERLAP_MS)
   for (;;) {
     const res = await api<{ files: ServerFile[]; more: boolean }>(`/api/bedrock/sync?vault=${link.vaultId}&since=${since}`)
-    for (const f of res.files) {
+    const one = async (f: ServerFile) => {
       link.lastRev = Math.max(link.lastRev, f.rev)
       const synced = link.synced[f.path]
       const mine = local.get(f.path)
@@ -302,7 +302,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
           }
           if (mine || !synced) link.synced[f.path] = f.hash!
         }
-        continue
+        return
       }
       if (f.deleted) {
         if (!mine) delete link.synced[f.path]
@@ -312,21 +312,25 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
           delete link.synced[f.path]
           report.pulled.push(f.path)
         } else delete link.synced[f.path] // ми його змінили або створили — лишаємо, він піде на сервер як новий
-        continue
+        return
       }
-      if (f.hash === synced) continue
+      if (f.hash === synced) return
       if (mine?.hash === f.hash) {
         link.synced[f.path] = f.hash!
         remember(f.path, mine.plain)
-        continue
+        return
       }
       if (!mine || mine.hash === synced) {
         await writeLocal(f.path, f.content ?? '')
         link.synced[f.path] = f.hash!
         report.pulled.push(f.path)
-        continue
+        return
       }
       await bothChanged(f.path, f)
+    }
+    for (const f of res.files) {
+      // один «поганий» файл не має зупиняти решту — запам'ятовуємо й рухаємось далі
+      await one(f).catch((e: unknown) => report.failed.push(`${f.path}: ${(e as Error).message}`))
     }
     if (!res.more || !res.files.length) break
     since = res.files[res.files.length - 1].rev
@@ -369,7 +373,23 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
 
     let newFiles = false
     for (const batch of batches) {
-      const res = await api<{ results: PushResult[] }>('/api/bedrock/sync', { method: 'POST', body: { vault: link.vaultId, changes: batch } })
+      const send = (changes: typeof batch) => api<{ results: PushResult[] }>('/api/bedrock/sync', { method: 'POST', body: { vault: link.vaultId, changes } })
+      let res: { results: PushResult[] }
+      try {
+        res = await send(batch)
+      } catch (e) {
+        // сервер відхилив усю пачку через один файл (завеликий, недопустима назва…) — шлемо по одному, щоб решта дійшла
+        if (!(e instanceof SyncError) || e.kind !== 'server' || batch.length < 2) throw e
+        res = { results: [] }
+        for (const c of batch) {
+          try {
+            res.results.push(...(await send([c])).results)
+          } catch (e2) {
+            if (!(e2 instanceof SyncError) || e2.kind !== 'server') throw e2
+            report.failed.push(`${c.path}: ${e2.message}`)
+          }
+        }
+      }
       for (const r of res.results) {
         if ('ok' in r) {
           if (r.hash) (link.synced[r.path] = r.hash), remember(r.path, local.get(r.path)?.plain)
