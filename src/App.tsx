@@ -27,6 +27,7 @@ import {
   PenTool,
   Pin,
   PinOff,
+  Copy,
   Plus,
   Printer,
   Users,
@@ -139,7 +140,6 @@ export default function App() {
   // вкладки (відкриті файли) і друга нотатка поруч — лише на широкому екрані
   const [tabs, setTabs] = useState<string[]>([])
   const [newTab, setNewTab] = useState(false) // «+»: наступна відкрита нотатка стане новою вкладкою, а не замінить поточну
-  const [crumbPop, setCrumbPop] = useState(false)
   const [split, setSplit] = useState<string | null>(null)
   const [splitRev, setSplitRev] = useState(0)
   const [typing, setTyping] = useState(false)
@@ -358,7 +358,7 @@ export default function App() {
     const { vault: v, link: l } = live.current
     if (!v || !l || !getToken()) return
     if (syncing.current) return void (syncAgain.current = true)
-    if (!navigator.onLine) return setSync('offline')
+    // navigator.onLine не перевіряємо: на Windows із VPN/WARP чи віртуальними адаптерами він брехливо каже «офлайн». Справжню відповідь дає сам запит.
     syncing.current = true
     setSync('syncing')
     try {
@@ -1202,27 +1202,19 @@ export default function App() {
         <header className="bar">
           {current ? (
             <span className={`crumb-wrap ${wide ? 'fixed' : ''}`}>
-              <button className="crumb" onClick={wide ? () => setCrumbPop((o) => !o) : openNav} title={wide ? current : 'Пласти й папки'}>
+              <button className="crumb" onClick={openNav} title={wide ? `${current}
+Пласти й папки` : 'Пласти й папки'}>
                 <i />
                 <span className="crumb-text">{crumbs.length ? crumbs.join(' / ') : 'Корінь сейфу'}</span>
               </button>
-              {crumbPop && wide && (
-                <>
-                  <div className="crumb-back" onClick={() => setCrumbPop(false)} />
-                  <div className="crumb-pop" role="dialog" aria-label="Шлях до нотатки">
-                    <code>{current}</code>
-                    <button
-                      className="btn primary"
-                      onClick={() => {
-                        setCrumbPop(false)
-                        void navigator.clipboard.writeText(current).then(() => say('Шлях скопійовано'), () => say('Не вдалося скопіювати'))
-                      }}
-                    >
-                      Скопіювати шлях
-                    </button>
-                  </div>
-                </>
-              )}
+              <button
+                className="crumb-copy"
+                title="Скопіювати шлях"
+                aria-label="Скопіювати шлях"
+                onClick={() => void navigator.clipboard.writeText(current).then(() => say('Шлях скопійовано'), () => say('Не вдалося скопіювати'))}
+              >
+                <Copy size={14} />
+              </button>
             </span>
           ) : (
             <button className="brand" onClick={openNav} title="Пласти й папки">

@@ -4569,13 +4569,28 @@ textarea.input {
   display: inline-flex;
   min-width: 0;
 }
+.crumb-wrap {
+  align-items: center;
+}
 .crumb-wrap.fixed {
   flex: none;
-  width: 220px;
 }
 .crumb-wrap.fixed .crumb {
-  width: 100%;
+  width: 220px;
   max-width: none;
+}
+.crumb-copy {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--faint);
+}
+.crumb-copy:hover {
+  background: var(--surface-2);
+  color: var(--text);
 }
 .crumb-text {
   min-width: 0;
