@@ -156,7 +156,9 @@ async function conflictPath(v: Vault, path: string) {
   return freeName(v, dirName(path), `${stem} (конфлікт ${stamp})`, ext)
 }
 
-export type SyncReport = { pulled: string[]; pushed: number; conflicts: string[]; merged: string[] }
+export type SyncReport = { pulled: string[]; pushed: number; conflicts: string[]; merged: string[]; tooBig: string[] }
+/** Сервер не приймає файл більший за 8 МБ (у зашифрованому вигляді, тобто ~6 МБ самого файлу) — і відхиляє через нього весь запит. */
+const MAX_CLOUD_FILE = 8 * 1024 * 1024 - 1024
 export type SyncHooks = {
   /** Файл зараз буде перезаписано версією з іншого пристрою — можна зберегти стару в історію. */
   beforeOverwrite?(path: string, old: string): Promise<void>
@@ -177,7 +179,7 @@ const TEXT = /\.(md|txt)$/i
 const bkey = (vault: number, path: string) => `${vault}\u0000${path}`
 
 export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Promise<SyncReport> {
-  const report: SyncReport = { pulled: [], pushed: 0, conflicts: [], merged: [] }
+  const report: SyncReport = { pulled: [], pushed: 0, conflicts: [], merged: [], tooBig: [] }
   const newBases = new Map<string, string>()
   const remember = (path: string, plain?: string) => {
     if (plain !== undefined && TEXT.test(path) && plain.length < 1_000_000) newBases.set(path, plain)
@@ -342,7 +344,16 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
   //    У спільному сейфі «лише читання» нічого не віддаємо.
   for (let pass = 0; pass < (link.role === 'read' ? 0 : 2); pass++) {
     const changes: { path: string; content: string | null; base: string | null }[] = []
-    for (const [path, f] of local) if (f.hash !== link.synced[path]) changes.push({ path, content: await contentOf(f), base: link.synced[path] ?? null })
+    for (const [path, f] of local) {
+      if (f.hash === link.synced[path]) continue
+      const content = await contentOf(f)
+      // завеликий файл лишаємо лише на цьому пристрої, але решту синхронізуємо — інакше один великий PDF блокував би все
+      if (content.length > MAX_CLOUD_FILE) {
+        if (!report.tooBig.includes(path)) report.tooBig.push(path)
+        continue
+      }
+      changes.push({ path, content, base: link.synced[path] ?? null })
+    }
     for (const path of Object.keys(link.synced)) if (!local.has(path)) changes.push({ path, content: null, base: link.synced[path] })
     if (!changes.length) break
 

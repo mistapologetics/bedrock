@@ -396,6 +396,7 @@ export default function App() {
         }
       }
       if (report.merged.length && !report.conflicts.length) say(report.merged.length === 1 ? 'Зміни з іншого пристрою злито з вашими' : `Зміни з іншого пристрою злито з вашими (${report.merged.length})`)
+      if (report.tooBig.length) say(`${report.tooBig.length === 1 ? 'Файл завеликий' : `Файлів завеликих: ${report.tooBig.length}`} для хмари (понад ~6 МБ) — ${report.tooBig.length === 1 ? 'він лишається' : 'вони лишаються'} лише на цьому пристрої: ${report.tooBig.slice(0, 2).map((p) => p.split('/').pop()).join(', ')}`)
       if (report.conflicts.length) say(`Нотатку змінили на двох пристроях — збережено обидві версії (${report.conflicts.length})`, report.conflicts[0])
     } catch (e) {
       const err = e instanceof SyncError ? e : new SyncError('server', (e as Error).message)
