@@ -48,7 +48,7 @@ export type UkEntry = {
   phrases: string[]
   related: string[]
   etymology: string
-  translations: { gloss: string; items: { lang: string; words: string[] }[] }[]
+  translations: { gloss: string; items: { lang: string; code: string; words: string[] }[] }[]
   url: string
 }
 
@@ -89,8 +89,19 @@ const listItems = (els: Element[]) =>
     .map((li) => tidy(text(li)))
     .filter((s) => s && !/^\?+$/.test(s))
 
-export async function ukLookup(word: string): Promise<UkEntry | null> {
+const ukCache = new Map<string, Promise<UkEntry | null>>()
+/** Стаття українського Вікісловника (запит один на слово — і картка, і відповідники беруть із пам'яті). */
+export function ukLookup(word: string): Promise<UkEntry | null> {
   const w = word.trim()
+  let p = ukCache.get(w)
+  if (!p) {
+    p = ukFetch(w)
+    p.catch(() => ukCache.delete(w))
+    ukCache.set(w, p)
+  }
+  return p
+}
+async function ukFetch(w: string): Promise<UkEntry | null> {
   const data = await getJson<{ parse?: { title: string; text: string }; error?: unknown }>(`${UK_API}&action=parse&redirects=1&prop=text&page=${encodeURIComponent(w)}`)
   if (!data?.parse) return null
   const doc = new DOMParser().parseFromString(data.parse.text, 'text/html')
@@ -145,7 +156,7 @@ export async function ukLookup(word: string): Promise<UkEntry | null> {
   const etymology = tidy(text(wrap(pick(map, /етимолог/i))))
   const translations = [...wrap(pick(map, /^переклад/i)).querySelectorAll('table')]
     .map((t) => {
-      const items: { lang: string; words: string[] }[] = []
+      const items: { lang: string; code: string; words: string[] }[] = []
       const by = new Map<string, string[]>()
       t.querySelectorAll('[lang]').forEach((el) => {
         const l = el.getAttribute('lang')!
@@ -153,7 +164,7 @@ export async function ukLookup(word: string): Promise<UkEntry | null> {
         const w = tidy(text(el))
         if (w && !(by.get(l) ?? []).includes(w)) (by.get(l) ?? by.set(l, []).get(l)!).push(w)
       })
-      for (const [l, ws] of by) items.push({ lang: TR_LANGS[l], words: ws })
+      for (const [l, ws] of by) items.push({ lang: TR_LANGS[l], code: l, words: ws })
       return { gloss: tidy(text(t.querySelector('.block-head'))), items }
     })
     .filter((t) => t.items.length)

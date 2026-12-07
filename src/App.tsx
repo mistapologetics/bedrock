@@ -47,6 +47,7 @@ import {
 import { ATTACH_DIR, cleanTrash, emptySettings, moveHistory, purgeTrash, readSettings, restoreTrash, SETTINGS, snapshot, toTrash, writeSettings, type Settings, type TrashItem } from './data'
 import { fileUrl, forgetUrls, isAudio, isImage, isPdf, resolveImage, saveAttachment } from './attach'
 import { findTasks, reminderText, toggleTask, type Task } from './tasks'
+import { GLOSSARY_FILE, parseGlossary } from './glossary'
 import { exportZip } from './exporter'
 import { EditorBar, HistorySheet, ReminderSheet, TrashSheet } from './Extras'
 import { Properties, TableSheet } from './Props'
@@ -932,6 +933,9 @@ export default function App() {
   const backlinks = useMemo(() => (current ? [...index].filter(([p, t]) => p !== current && linksTo(t, stem(current))).map(([p]) => p) : []), [index, current])
 
   const tasks = useMemo(() => findTasks(index), [index])
+  // модуль «Глосарій»: терміни з «Глосарій.md» підсвічуються в редакторі
+  const glossText = modOn('glossary') ? (index.get(GLOSSARY_FILE) ?? '') : ''
+  const glossary = useMemo(() => parseGlossary(glossText), [glossText])
   // для підказок після «[[»: назви нотаток (без .md) і повні назви інших файлів
   const linkNames = useMemo(() => [...new Set(files.map((f) => (isNote(f) ? stem(f) : baseName(f))))].sort((a, b) => a.localeCompare(b, 'uk')), [files])
   // Модулі: що їм доступно з Бедрока
@@ -1364,6 +1368,7 @@ export default function App() {
                 onReady={setEditor}
                 bible={bibleOn}
                 highlight={modOn('highlight')}
+                glossary={glossary}
                 onCaretBible={setCaretRef}
                 readOnly={readOnly}
                 names={linkNames}
@@ -1459,6 +1464,7 @@ export default function App() {
           embed={embedOf}
           bible={bibleOn}
           highlight={modOn('highlight')}
+          glossary={glossary}
           readOnly={readOnly}
           resolveUrl={(url) => resolveImage(vault, url, split)}
           onOpenLink={openLink}

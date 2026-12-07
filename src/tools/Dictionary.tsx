@@ -9,6 +9,7 @@ import { ArrowLeft, CornerDownLeft, ExternalLink, Search, Volume2 } from 'lucide
 import type { ToolCtx } from './registry'
 import { derivedFrom, isGreek, isHebrew, parseId, searchStrong, type Lang, type Strong } from './dict/strongs'
 import { enToUk, enWiki, hebrewTitle, ukLookup, ukSuggest, type WikiPos } from './dict/wiki'
+import { equivalents } from './dict/equiv'
 
 type Mode = 'auto' | 'uk' | 'en' | 'G' | 'H'
 type Kind = 'uk' | 'en' | 'G' | 'H'
@@ -160,7 +161,12 @@ export default function Dictionary(c: ToolCtx) {
         </>
       )}
 
-      {cur && kind === 'uk' && <UkCard key={cur.word} word={cur.word} go={go} insert={insert} />}
+      {cur && kind === 'uk' && (
+        <>
+          <EquivCard key={'eq' + cur.word} word={cur.word} go={go} insert={insert} />
+          <UkCard key={cur.word} word={cur.word} go={go} insert={insert} />
+        </>
+      )}
       {cur && kind === 'en' && <EnCard key={cur.word} word={cur.word} go={go} insert={insert} />}
       {cur && (kind === 'G' || kind === 'H') && <StrongCard key={cur.word + kind} q={cur.word} lang={kind} go={go} insert={insert} />}
     </div>
@@ -169,16 +175,113 @@ export default function Dictionary(c: ToolCtx) {
 
 // ---------- Українська ----------
 
+/** Як це слово в мовах Біблії й англійській — без потреби писати грецькою чи гебрейською. */
+function EquivCard({ word, go, insert }: { word: string; go: Go; insert: Insert }) {
+  const st = useLoad(word, async () => equivalents(word, await ukLookup(word).catch(() => null)))
+  if (!st) return <Loading what="Шукаю грецькі, гебрейські й англійські відповідники…" />
+  if (st.err || !st.data) return null
+  const { en, greek, hebrew, curated } = st.data
+  if (!en.length && !greek.length && !hebrew.length) return null
+  const md = () =>
+    `\n> **${word}**` +
+    (en.length ? ` — англ. ${en.join(', ')}` : '') +
+    [...greek, ...hebrew].map((e) => `\n> - ${e.lemma} (${e.translit}, ${e.id}) — ${e.def.replace(/^[\s,;]+/, '').split(';')[0]}`).join('') +
+    '\n'
+  return (
+    <section className="dict-sec dict-equiv">
+      <header>
+        <span className="dict-lang">Відповідники{curated ? '' : ' · підібрано автоматично'}</span>
+        <h3>{word}</h3>
+      </header>
+      {!!en.length && (
+        <p className="dict-rel">
+          <span className="faint">Англійською:</span> <Chips list={en} go={go} mode="en" />
+        </p>
+      )}
+      {!!greek.length && (
+        <div>
+          <h4 className="dict-sub">Грецькою (Новий Заповіт)</h4>
+          <StrongList list={greek} go={go} />
+        </div>
+      )}
+      {!!hebrew.length && (
+        <div>
+          <h4 className="dict-sub">Гебрейською (Старий Заповіт)</h4>
+          <StrongList list={hebrew} go={go} />
+        </div>
+      )}
+      <footer>
+        <span className="faint small">{curated ? 'Ключові біблійні поняття · Стронг' : 'Через переклади Вікісловника — перевіряйте за статтею'}</span>
+        <button className="btn ghost" onClick={() => insert(md())}>
+          <CornerDownLeft size={15} /> У нотатку
+        </button>
+      </footer>
+    </section>
+  )
+}
+
 function UkCard({ word, go, insert }: { word: string; go: Go; insert: Insert }) {
   const st = useLoad(word, async () => {
-    let e = await ukLookup(word)
-    if (!e && word !== word.toLowerCase()) e = await ukLookup(word.toLowerCase())
-    if (e && !e.senses.length && !e.grammar) e = null
-    return { e, sugg: e ? [] : await ukSuggest(word) }
+    const ok = (x: Awaited<ReturnType<typeof ukLookup>>) => (x && (x.senses.length || x.grammar) ? x : null)
+    let e = ok(await ukLookup(word))
+    if (!e && word !== word.toLowerCase()) e = ok(await ukLookup(word.toLowerCase()))
+    let form: { note: string; lemma: string } | null = null
+    let en: WikiPos[] = []
+    if (!e) {
+      // запасне джерело — український розділ англійського Вікісловника: значення англійською й зведення форм («благодаттю» → «благодать»)
+      en = await enWiki(word.toLowerCase(), ['Ukrainian']).catch(() => [])
+      const f = en.find((x) => x.formOf)
+      if (f?.formOf) {
+        form = { note: f.defs[0]?.text ?? '', lemma: f.formOf }
+        e = ok(await ukLookup(f.formOf))
+        if (!e) en = await enWiki(f.formOf, ['Ukrainian']).catch(() => [])
+      }
+      en = en.filter((x) => !x.formOf)
+    }
+    return { e, form, en, sugg: e || en.length ? [] : await ukSuggest(word) }
   })
   if (!st) return <Loading what="Шукаю у Вікісловнику…" />
   if (st.err) return <p className="error">{st.err}</p>
-  const { e, sugg } = st.data!
+  const { e, form, en, sugg } = st.data!
+  const formNote = form && (
+    <p className="dict-form">
+      <b>{word}</b> — {form.note || 'форма слова'}
+    </p>
+  )
+  if (!e && en.length)
+    return (
+      <>
+        {formNote}
+        <section className="dict-sec">
+          <header>
+            <span className="dict-lang">Українська · англійський Вікісловник</span>
+            <h3>{form?.lemma ?? word}</h3>
+          </header>
+          <p className="faint small">В українському Вікісловнику статті немає — значення подано англійською.</p>
+          {en.map((m, i) => (
+            <div key={i} className="dict-pos">
+              <h4>{pos(m.pos)}</h4>
+              <ol>
+                {m.defs.slice(0, 8).map((d, j) => (
+                  <li key={j}>
+                    {d.text}
+                    {d.examples[0] && <i className="dict-ex">«{d.examples[0]}»</i>}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
+          <footer>
+            <a className="faint small" href={`https://en.wiktionary.org/wiki/${encodeURIComponent(form?.lemma ?? word.toLowerCase())}#Ukrainian`} target="_blank" rel="noreferrer">
+              Стаття у Вікісловнику <ExternalLink size={12} />
+            </a>
+            <a className="faint small" href={`https://sum.in.ua/?swrd=${encodeURIComponent(form?.lemma ?? word.toLowerCase())}`} target="_blank" rel="noreferrer">
+              СУМ <ExternalLink size={12} />
+            </a>
+          </footer>
+        </section>
+      </>
+    )
   if (!e)
     return (
       <section className="dict-sec">
@@ -216,6 +319,8 @@ function UkCard({ word, go, insert }: { word: string; go: Go; insert: Insert }) 
     ['Вужчі поняття', 'hypo'],
   ]
   return (
+    <>
+    {formNote}
     <section className="dict-sec">
       <header>
         <span className="dict-lang">Українська · Вікісловник</span>
@@ -305,6 +410,7 @@ function UkCard({ word, go, insert }: { word: string; go: Go; insert: Insert }) 
         </button>
       </footer>
     </section>
+    </>
   )
 }
 

@@ -7,7 +7,7 @@ export type Strong = { id: string; lang: Lang; n: number; lemma: string; transli
 type Row = [number, string, string, string, string, string, string]
 type Lex = { list: Strong[]; byNum: Map<number, Strong>; byLemma: Map<string, Strong[]>; byTranslit: Map<string, Strong[]> }
 
-const VERSION = 1
+const VERSION = 2
 const store = createStore('bedrock-dict', 'data')
 const loading: Partial<Record<Lang, Promise<Lex>>> = {}
 
@@ -113,9 +113,41 @@ export async function searchStrong(q: string, only?: Lang): Promise<Strong[]> {
       push(lex.byTranslit.get(k))
       const word = new RegExp(`(^|[^a-z])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`, 'i')
       // спершу ті, де це слово — серед перекладів KJV, потім — у визначенні
-      push(lex.list.filter((e) => word.test(e.kjv)).sort((a, b) => a.kjv.length - b.kjv.length).slice(0, 12))
+      // хто «справді» перекладається цим словом: окремий пункт у KJV, слово на початку визначення,
+      // а з рівних — уживаніше (довший перелік перекладів KJV = частіше в тексті)
+      const score = (e: Strong) => {
+        const items = e.kjv.split(/[,;]/).map((x) => x.replace(/\[[^\]]*\]|\([^)]*\)|^X\s/g, '').trim().toLowerCase())
+        let r = items.some((x) => x === k) ? 4 : items.some((x) => x.startsWith(k)) ? 2 : 0
+        const head = e.def.split(/[;:]/)[0]
+        if (word.test(head)) r += 2
+        if (/^\p{Lu}/u.test(e.translit)) r -= 3
+        return r + Math.min(items.length, 12) / 4
+      }
+      push(lex.list.filter((e) => word.test(e.kjv)).sort((a, b) => score(b) - score(a)).slice(0, 12))
       push(lex.list.filter((e) => word.test(e.def)).sort((a, b) => a.def.length - b.def.length).slice(0, 8))
     }
   }
   return out.slice(0, 20)
+}
+
+/** Пункти перекладу KJV одного слова: «mount(-ain), hill [idiom]» → mount, mountain, hill. */
+export const kjvItems = (e: Strong) =>
+  e.kjv.split(/[,;]/).flatMap((raw) => {
+    const x = raw
+      .replace(/\[[^\]]*\]|^\s*X\s/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/[.!?]+$/, '')
+    const out = [x.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim()]
+    const m = /^([a-z' -]+)\(-([a-z]+)\)/.exec(x)
+    if (m) out.push(m[1].trim() + m[2])
+    return out.filter(Boolean)
+  })
+
+/** Усі слова лексикону, які KJV перекладає цим англійським словом. */
+export async function byKjv(word: string, lang: Lang) {
+  const k = word.trim().toLowerCase()
+  const lex = await lexicon(lang)
+  const stem = k.slice(0, Math.max(3, k.length - 4))
+  return lex.list.filter((e) => e.kjv.toLowerCase().includes(stem) && kjvItems(e).includes(k))
 }

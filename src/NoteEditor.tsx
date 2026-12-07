@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { collab, collabServiceCtx } from '@milkdown/plugin-collab'
 import type { LiveRoom } from './live'
 import { Crepe } from '@milkdown/crepe'
@@ -12,6 +12,7 @@ import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 import { linkTarget, unescapeWiki } from './md'
 import { findRefs, type Ref } from './bible'
+import { compile, glossaryTips, type Matcher, type Term } from './glossary'
 
 type Props = {
   initial: string
@@ -37,6 +38,8 @@ type Props = {
   /** спільний сейф: редактор уміє приєднатися до кімнати наживо (сама кімната — в live) */
   collab?: boolean
   live?: LiveRoom | null
+  /** Модуль «Глосарій»: терміни, які підсвітити, з поясненнями */
+  glossary?: Term[]
 }
 
 /** Кольори виділення. Пишемо в тексті як <mark style="background:…"> — Obsidian показує це так само. */
@@ -134,13 +137,16 @@ export type EditorApi = {
 
 const WIKI = /\[\[([^\]\n]+?)\]\]/g
 
+const NO_TERMS: Term[] = []
+
 // Підсвічуємо [[посилання]] через CSS Highlight API — без втручання в DOM редактора.
-function highlightLinks(root: HTMLElement, bible: boolean) {
+function highlightLinks(root: HTMLElement, bible: boolean, gloss: Matcher | null = null) {
   const hl = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights
   const H = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight
   if (!hl || !H) return
   const ranges: Range[] = []
   const refs: Range[] = []
+  const terms: Range[] = []
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const text = n.textContent ?? ''
@@ -150,6 +156,13 @@ function highlightLinks(root: HTMLElement, bible: boolean) {
         r.setStart(n, f.index)
         r.setEnd(n, f.index + f.length)
         refs.push(r)
+      }
+    if (gloss)
+      for (const h of gloss(text)) {
+        const r = new Range()
+        r.setStart(n, h.index)
+        r.setEnd(n, h.index + h.length)
+        terms.push(r)
       }
     if (!text.includes('[[')) continue
     for (const m of text.matchAll(WIKI)) {
@@ -161,6 +174,7 @@ function highlightLinks(root: HTMLElement, bible: boolean) {
   }
   hl.set('wikilink', new H(...ranges))
   hl.set('bibleref', new H(...refs))
+  hl.set('glossary', new H(...terms))
 }
 
 // Біблійне посилання, у якому стоїть курсор
@@ -197,10 +211,11 @@ function linkAtCaret(root: HTMLElement) {
   return null
 }
 
-export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, highlight = false, onCaretBible, readOnly = false, names = [], embed, collab: withCollab = false, live: room = null }: Props) {
+export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, highlight = false, onCaretBible, readOnly = false, names = [], embed, collab: withCollab = false, live: room = null, glossary = NO_TERMS }: Props) {
   const ref = useRef<HTMLDivElement>(null)
-  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, highlight })
-  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, highlight }
+  const gloss = useMemo(() => compile(glossary), [glossary])
+  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, highlight, gloss })
+  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, highlight, gloss }
   const [ac, setAc] = useState<Ac | null>(null)
   const acRef = useRef<Ac | null>(null)
   acRef.current = ac
@@ -215,17 +230,18 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     void l.ready.then(() => l.crepe.setReadonly(readOnly))
   }, [readOnly])
   useEffect(() => {
-    if (ref.current) highlightLinks(ref.current, bible)
+    if (ref.current) highlightLinks(ref.current, bible, gloss)
     if (!bible) cb.current.onCaretBible?.(null)
-  }, [bible])
+  }, [bible, gloss])
 
   useEffect(() => {
     const root = ref.current!
     let timer = 0
     const rehighlight = () => {
       clearTimeout(timer)
-      timer = window.setTimeout(() => highlightLinks(root, cb.current.bible), 120)
+      timer = window.setTimeout(() => highlightLinks(root, cb.current.bible, cb.current.gloss), 120)
     }
+    const stopTips = glossaryTips(root, () => cb.current.gloss)
     const upload = async (file: File) => (cb.current.onUpload ? cb.current.onUpload(file) : URL.createObjectURL(file))
     const crepe = new Crepe({
       root,
@@ -517,6 +533,7 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     document.addEventListener('selectionchange', onSel)
     return () => {
       clearTimeout(timer)
+      stopTips()
       document.removeEventListener('selectionchange', onSel)
       cb.current.onCaretLink?.(null)
       cb.current.onCaretBible?.(null)

@@ -1,4 +1,5 @@
 // Друга нотатка поруч (розділений екран на широкому екрані): свій редактор і своє збереження.
+import type { Term } from './glossary'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, X } from 'lucide-react'
 import { NoteEditor, type Embed } from './NoteEditor'
@@ -15,6 +16,7 @@ type Props = {
   embed(name: string): Promise<Embed | null>
   bible: boolean
   highlight: boolean
+  glossary?: Term[]
   readOnly: boolean
   resolveUrl(url: string): Promise<string> | string
   onOpenLink(name: string): void
@@ -85,6 +87,7 @@ export function Pane(p: Props) {
             resolveUrl={p.resolveUrl}
             bible={p.bible}
             highlight={p.highlight}
+            glossary={p.glossary}
             readOnly={p.readOnly}
             names={p.names}
             embed={p.embed}

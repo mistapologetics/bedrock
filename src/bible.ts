@@ -142,7 +142,7 @@ const clean = (html: string) => {
   return (doc.body.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
 
-async function chapter(tr: string, book: number, ch: number): Promise<Verse[]> {
+export async function chapter(tr: string, book: number, ch: number): Promise<Verse[]> {
   const key = `${tr}/${book}/${ch}`
   const hit = await get<Verse[]>(key, cache)
   if (hit) return hit
