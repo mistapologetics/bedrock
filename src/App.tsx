@@ -64,6 +64,7 @@ import { Logo, NameDialog, Sheet, Strata, THEME_NAMES, useMedia, useTheme, type 
 import { Navigator, revealInNav } from './Navigator'
 import { Home } from './Home'
 import { Search, type Command } from './Search'
+import { Modules } from './Modules'
 import { CreateSheet, type Kind } from './Create'
 import { captureInvite, createVault, deleteVault, dropInvite, listVaults, loginUrl, type Role } from './sync'
 import { codecFor, loadMaster, saveMaster, type VaultKeys } from './crypto'
@@ -75,7 +76,7 @@ import { CompressSheet, ImgAskSheet } from './Compress'
 import { compressibleType, getImgPref, mb, setImgPref, toWebp } from './imagePack'
 import { pushEnabled, reminderKey, uploadReminders } from './cloud'
 import type { LiveRoom } from './live'
-import { GROUPS, TOOLS, toolById, type ToolCtx } from './tools/registry'
+import { TOOLS, toolById, type ToolCtx } from './tools/registry'
 import { captureToken, SIGNED_OUT, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
 import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
 
@@ -127,6 +128,8 @@ export default function App() {
   const wide = useMedia('(min-width: 1100px)')
   const [vault, setVault] = useState<Vault | null>(null)
   const [last, setLast] = useState<Awaited<ReturnType<typeof lastVault>>>()
+  // поки відкривається останній сейф — лого, а не екран вибору (інакше він блимав при кожному запуску)
+  const [booting, setBooting] = useState(true)
   const [tree, setTree] = useState<Entry[]>([])
   const [index, setIndex] = useState<Map<string, string>>(new Map())
   const [current, setCurrent] = useState<string | null>(null)
@@ -207,15 +210,18 @@ export default function App() {
   const close = useCallback(() => setPanel(null), [])
 
   useEffect(() => {
-    lastVault().then(async (l) => {
-      listIdbVaults().then(setIdbList)
-      if (l?.kind === 'idb') return openVault(openIdb(l))
-      if (l?.kind === 'fs' && (await l.handle.queryPermission({ mode: 'readwrite' })) === 'granted') {
-        const v = await reopenFolder(l.handle)
-        if (v) return openVault(v)
-      }
-      setLast(l)
-    })
+    const slow = setTimeout(() => setBooting(false), 5000)
+    lastVault()
+      .then(async (l) => {
+        listIdbVaults().then(setIdbList)
+        if (l?.kind === 'idb') return openVault(openIdb(l))
+        if (l?.kind === 'fs' && (await l.handle.queryPermission({ mode: 'readwrite' })) === 'granted') {
+          const v = await reopenFolder(l.handle)
+          if (v) return openVault(v)
+        }
+        setLast(l)
+      })
+      .finally(() => (clearTimeout(slow), setBooting(false)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -922,6 +928,8 @@ export default function App() {
       // скільки займає клавіатура знизу — щоб кнопки над нею не ховались за неї (iOS)
       document.documentElement.style.setProperty('--kb', kb ? `${Math.max(0, innerHeight - h - (vv?.offsetTop ?? 0))}px` : '0px')
       setTyping(kb)
+      // iOS інколи лишає всю сторінку посунутою після клавіатури — повертаємо на місце
+      if (!kb && (window.scrollX || window.scrollY)) window.scrollTo(0, 0)
       setInEditor(el instanceof HTMLElement && !!el.closest('.editor'))
     }
     const later = () => setTimeout(check, 350)
@@ -1146,6 +1154,13 @@ export default function App() {
   ]
 
   // ---------- Вхід ----------
+
+  if (booting)
+    return (
+      <div className="splash">
+        <img src="/icon.svg?v=2" alt="Бедрок" />
+      </div>
+    )
 
   if (!vault)
     return (
@@ -1736,59 +1751,7 @@ export default function App() {
       {inviteCode && !panel && <InviteSheet code={inviteCode} signedIn={!!token} canFolder={canOpenFolders()} onLogin={() => (location.href = loginUrl())} onJoined={joinShared} onClose={() => (dropInvite(), setInviteCode(null))} />}
       {panel?.type === 'modules' && (
         <Sheet onClose={close} title="Модулі">
-          <div className="sheet-body modules">
-            <p className="hint">Додаткові можливості для окремих задач. Вмикайте лише потрібне — решта Бедрока від цього не зміниться. Вибір однаковий на всіх ваших пристроях.</p>
-            {GROUPS.map((g) => (
-              <section key={g.id} className="module-group">
-                <h4>{g.name}</h4>
-                {g.id === 'bible' && (
-                  <div className={`module ${bibleOn ? 'on' : ''}`}>
-                    <div className="module-head">
-                      <span>
-                        <b>Біблійні посилання</b>
-                        <small>Пишіть «Ів 3:16» чи «Дан 7:25-27» — посилання підсвітиться, а коли курсор у ньому, видно текст віршів. Його можна вставити цитатою.</small>
-                      </span>
-                      <button className={`switch ${bibleOn ? 'on' : ''}`} role="switch" aria-checked={bibleOn} aria-label="Біблійні посилання" onClick={() => toggleModule('bible')}>
-                        <i />
-                      </button>
-                    </div>
-                    {bibleOn && (
-                      <>
-                        <div className="seg">
-                          {TRANSLATIONS.map((t) => (
-                            <button key={t.id} className={bibleTr === t.id ? 'on' : ''} title={t.full} onClick={() => void saveSettings({ ...settings, bible: t.id })}>
-                              {t.name}
-                            </button>
-                          ))}
-                        </div>
-                        <p className="hint small">Тексти перекладів надає bolls.life: завантажуються лише розділи, які ви відкриваєте, і зберігаються на пристрої — потім працюють без інтернету.</p>
-                      </>
-                    )}
-                  </div>
-                )}
-                {TOOLS.filter((t) => t.group === g.id).map((t) => (
-                  <div key={t.id} className={`module ${modOn(t.id) ? 'on' : ''}`}>
-                    <div className="module-head">
-                      <i className="module-icon">{t.icon}</i>
-                      <span>
-                        <b>{t.name}</b>
-                        <small>{t.about}</small>
-                      </span>
-                      <button className={`switch ${modOn(t.id) ? 'on' : ''}`} role="switch" aria-checked={modOn(t.id)} aria-label={t.name} onClick={() => toggleModule(t.id)}>
-                        <i />
-                      </button>
-                    </div>
-                    {modOn(t.id) && t.view && (
-                      <button className="btn ghost module-open" onClick={() => setPanel({ type: 'tool', id: t.id })}>
-                        Відкрити
-                      </button>
-                    )}
-                    {modOn(t.id) && t.id === 'pdf' && <p className="hint small">Відкрийте будь-який PDF у сейфі — він покажеться в читалці з цитатами.</p>}
-                  </div>
-                ))}
-              </section>
-            ))}
-          </div>
+          <Modules isOn={modOn} onToggle={toggleModule} onOpen={(id) => setPanel({ type: 'tool', id })} bibleTr={bibleTr} onTr={(t) => void saveSettings({ ...settings, bible: t })} />
         </Sheet>
       )}
       {panel?.type === 'tool' && vault && toolView && (

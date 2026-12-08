@@ -9,32 +9,39 @@ import './styles.css'
 
 createRoot(document.getElementById('root')!).render(<App />)
 
+// Сторінка дуже старої версії не знайшла свою частину (її вже прибрано) — тоді перезавантажитись, але не частіше раза на хвилину
+addEventListener('vite:preloadError', () => {
+  if (Date.now() - Number(sessionStorage.getItem('bedrock.reloaded') ?? 0) < 60_000) return
+  sessionStorage.setItem('bedrock.reloaded', String(Date.now()))
+  location.reload()
+})
+
 // Робота без інтернету: service worker кешує весь застосунок (лише у зібраній версії).
+// Оновлення не перезавантажує екран: нова версія тихо завантажується й запрацює з наступного відкриття
+// (стара сторінка тим часом працює далі зі свого кешу).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
-    // Нова версія ставиться сама: одразу, поки нічого не набрано; інакше — коли людина на кілька секунд перестала друкувати або сховала вкладку
-    let typedAt = 0
-    addEventListener('keydown', () => (typedAt = Date.now()), true)
-    const offer = (sw: ServiceWorker) => {
-      const apply = () => sw.postMessage('update')
-      if (document.hidden || Date.now() - typedAt > 15_000) return apply()
-      document.addEventListener('visibilitychange', () => document.hidden && apply(), { once: true })
-      const t = setInterval(() => Date.now() - typedAt > 15_000 && (clearInterval(t), apply()), 5000)
-    }
-    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting)
+  const sw = navigator.serviceWorker
+  let had = !!sw.controller
+  let updated = false
+  sw.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+    const apply = (w: ServiceWorker) => w.postMessage('update')
+    if (reg.waiting && sw.controller) apply(reg.waiting)
     reg.addEventListener('updatefound', () => {
-      const sw = reg.installing
-      sw?.addEventListener('statechange', () => sw.state === 'installed' && navigator.serviceWorker.controller && offer(sw))
+      const w = reg.installing
+      w?.addEventListener('statechange', () => w.state === 'installed' && sw.controller && apply(w))
     })
-    // Перевіряти оновлення щогодини, якщо вкладка довго відкрита
+    // Перевіряти оновлення щогодини й коли повертаються на вкладку
     setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000)
     document.addEventListener('visibilitychange', () => !document.hidden && reg.update().catch(() => {}))
   })
-  // Перезавантажуємо лише при заміні старої версії новою, а не під час першого відкриття
-  let had = !!navigator.serviceWorker.controller
-  let reloaded = false
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (had && !reloaded) (reloaded = true), location.reload()
+  sw.addEventListener('controllerchange', () => {
+    if (had) updated = true
     had = true
+  })
+  // Вкладка, яку пів години не бачили, оновиться непомітно
+  let away = 0
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(away)
+    if (document.hidden && updated) away = window.setTimeout(() => document.hidden && location.reload(), 30 * 60 * 1000)
   })
 }

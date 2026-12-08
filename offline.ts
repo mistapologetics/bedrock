@@ -66,7 +66,8 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('bedrock-') && k !== CACHE).map((k) => caches.delete(k))))
+      // попередню версію лишаємо: відкрита зараз сторінка ще бере з неї свої файли
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('bedrock-') && k !== CACHE).slice(0, -1).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   )
 })
@@ -83,7 +84,7 @@ self.addEventListener('push', (e) => {
   } catch (_) {}
   const hit = /#open=(.+)$/.exec(m.url || '')
   const path = hit ? decodeURIComponent(hit[1]) : ''
-  e.waitUntil(self.registration.showNotification(m.title || 'Бедрок', { body: m.body || '', tag: m.tag, data: { path }, icon: '/icon.svg' }))
+  e.waitUntil(self.registration.showNotification(m.title || 'Бедрок', { body: m.body || '', tag: m.tag, data: { path }, icon: '/icon-192.png' }))
 })
 
 // Нагадування: натиснули на сповіщення — відкриваємо (або показуємо) Бедрок на потрібній нотатці
@@ -109,7 +110,7 @@ self.addEventListener('fetch', (e) => {
 
   // Сторінка: спершу мережа (щоб бачити оновлення), без мережі — з кешу.
   if (req.mode === 'navigate') {
-    e.respondWith(Promise.race([fetch(req), timeout(4000)]).catch(() => caches.match('/index.html')))
+    e.respondWith(Promise.race([fetch(req), timeout(4000)]).catch(() => caches.open(CACHE).then((c) => c.match('/index.html'))))
     return
   }
 

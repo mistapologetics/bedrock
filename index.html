@@ -5,6 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#e9e5dd" />
     <script>
+      // Телефон: інтерфейс стоїть на місці. iOS не збільшує сторінку при наборі (maximum-scale забороняє лише це),
+      // а в установленому на головний екран Бедроку вимкнено й масштаб двома пальцями.
+      ;(function () {
+        var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+        if (!ios) return
+        var v = document.querySelector('meta[name=viewport]')
+        v.setAttribute('content', v.getAttribute('content') + ', maximum-scale=1')
+        if (navigator.standalone) document.addEventListener('gesturestart', function (e) { e.preventDefault() }, { passive: false })
+      })()
+    </script>
+    <script>
       // Тема до першого кадру, щоб не блимало: як у пристрої, якщо не вибрано інше
       ;(function () {
         var p = localStorage.getItem('bedrock.themePref') || 'system'
@@ -12,12 +23,22 @@
         document.documentElement.dataset.theme = d ? 'dark' : 'light'
       })()
     </script>
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="Бедрок" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <style>
+      /* лого, поки застосунок запускається, — замість порожнього екрана */
+      html[data-theme='dark'] { background: #0e1012; }
+      html[data-theme='light'] { background: #f5f2ec; }
+      .splash { height: 100%; display: grid; place-items: center; }
+      .splash img { width: 88px; height: 88px; border-radius: 22px; }
+    </style>
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Бедрок</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="splash"><img src="/icon.svg?v=2" alt="Бедрок" /></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
