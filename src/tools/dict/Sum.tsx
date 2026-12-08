@@ -46,7 +46,20 @@ export function SumCard({ word, insert }: { word: string; insert(md: string): vo
     return () => void (on = false)
   }, [word])
   if (!st) return <p className="hint dict-wait">Шукаю в Словнику української мови (СУМ)…</p>
-  if (st.err) return <p className="faint small">СУМ зараз недоступний: {st.err}</p>
+  // словники не завжди відповідають серверу — тоді лише прямі посилання на статтю
+  if (st.err)
+    return (
+      <p className="faint small dict-sum-links">
+        Тлумачення СУМ:{' '}
+        <a href={`https://goroh.pp.ua/Тлумачення/${encodeURIComponent(word.toLowerCase())}`} target="_blank" rel="noreferrer">
+          Горох <ExternalLink size={12} />
+        </a>{' '}
+        ·{' '}
+        <a href={`https://slovnyk.ua/${encodeURIComponent(word.toLowerCase())}`} target="_blank" rel="noreferrer">
+          Словник.ua <ExternalLink size={12} />
+        </a>
+      </p>
+    )
   const d = st.data
   if (!d) return null
   const md = () =>
