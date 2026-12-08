@@ -19,10 +19,17 @@ export type ToolCtx = {
   /** дописати в кінець нотатки (створить її, якщо нема) */
   append(path: string, md: string): Promise<void>
   /** зберегти файл у «Вкладення» — повертає шлях */
-  attach(file: File): Promise<string>
+  /** compress: true — стиснути без запитання (для створених модулем картинок) */
+  attach(file: File, opts?: { compress?: boolean }): Promise<string>
   say(text: string, open?: string): void
   bibleTr: TranslationId
   close(): void
+  /** з чим відкрито модуль (напр., слово для словника, розділ для «Біблії поруч») */
+  arg?: string
+  /** відкрити інший модуль */
+  openTool(id: string, arg?: string): void
+  /** чи увімкнено модуль */
+  hasTool(id: string): boolean
 }
 
 export type ToolDef = {

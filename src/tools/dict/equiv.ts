@@ -2,7 +2,7 @@
 // грецькою чи гебрейською: пишете «благодать» — бачите χάρις і חֵן.
 // 1) Ключові біблійні поняття — вбудований перелік (українське слово → англійські → номери Стронга).
 // 2) Для решти слів — переклади з Вікісловника, а через англійські відповідники — пошук у лексиконі Стронга.
-import { byId, byKjv, kjvItems, searchStrong, lexicon, type Strong } from './strongs'
+import { byId, byKjv, searchStrong, lexicon, uses, type Strong } from './strongs'
 import { enWiki, type UkEntry } from './wiki'
 
 // «українські слова | англійські | номери Стронга»
@@ -216,6 +216,15 @@ function table() {
   return MAP
 }
 export const curated = (word: string) => table().get(norm(word)) ?? null
+/** Номер Стронга → українські слова з переліку (для коротких значень). */
+export function curatedIds(): [string, string][] {
+  const out: [string, string][] = []
+  for (const line of RAW.trim().split('\n')) {
+    const [uk, , ids] = line.split('|')
+    for (const id of ids.trim().split(/\s+/)) out.push([id, uk.trim()])
+  }
+  return out
+}
 
 export type Equiv = { en: string[]; greek: Strong[]; hebrew: Strong[]; curated: boolean }
 
@@ -261,7 +270,7 @@ export async function equivalents(word: string, entry: UkEntry | null): Promise<
       const byHead = lex.list.filter((e) => e.def.toLowerCase().includes(w) && e.def.replace(/^[\s,;]+/, '').toLowerCase().replace(/^(a|an|the|to)\s+/, '').split(/[^a-z' -]/)[0].trim() === w)
       for (const e of new Set([...(await byKjv(w, lang)), ...byHead])) {
         const head = byHead.includes(e)
-        const c = score.get(e.id) ?? score.set(e.id, { e, s: Math.min(kjvItems(e).length, 12) / 12 }).get(e.id)!
+        const c = score.get(e.id) ?? score.set(e.id, { e, s: uses(e) }).get(e.id)!
         c.s += 1 + (i === 0 ? 1.5 : 0) + (head ? 2 : 0)
       }
     }

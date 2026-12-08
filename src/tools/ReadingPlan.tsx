@@ -52,7 +52,7 @@ type Day = { n: number; text: string; done: boolean; date?: string; line: number
 export default function ReadingPlan(c: ToolCtx) {
   const found = useMemo(() => [...c.index].find(([, md]) => md.startsWith('---') && splitFrontmatter(md).props.some((p) => p.key === KEY)), [c.index])
   const [choice, setChoice] = useState(PLANS[0].id)
-  const [reading, setReading] = useState<{ title: string; verses: { verse: number; text: string }[] } | { error: string } | null>(null)
+  const [reading, setReading] = useState<{ title: string; book: number; chapter: number; verses: { verse: number; text: string }[] } | { error: string } | null>(null)
 
   if (!found) {
     const create = async () => {
@@ -115,10 +115,10 @@ export default function ReadingPlan(c: ToolCtx) {
   }
   const read = async (ch: { book: number; chapter: number }) => {
     const title = `${bookName(ch.book)} ${ch.chapter}`
-    setReading({ title, verses: [] })
+    setReading({ title, ...ch, verses: [] })
     try {
       const v = await verses(c.bibleTr, { book: ch.book, chapter: ch.chapter, verses: Array.from({ length: 180 }, (_, i) => i + 1), label: title })
-      setReading({ title, verses: v })
+      setReading({ title, ...ch, verses: v })
     } catch (e) {
       setReading({ error: (e as Error).message })
     }
@@ -182,7 +182,14 @@ export default function ReadingPlan(c: ToolCtx) {
             <p className="error">{reading.error}</p>
           ) : (
             <>
-              <h3>{reading.title}</h3>
+              <h3 className="plan-read-head">
+                {reading.title}
+                {c.hasTool('bibleside') && (
+                  <button className="btn ghost small" onClick={() => c.openTool('bibleside', `${reading.book}:${reading.chapter}`)}>
+                    <BookOpen size={15} /> Біблія поруч
+                  </button>
+                )}
+              </h3>
               {!reading.verses.length ? (
                 <p className="faint">…</p>
               ) : (

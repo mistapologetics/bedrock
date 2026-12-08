@@ -5265,3 +5265,23 @@ textarea.input {
     flex-basis: 100%;
   }
 }
+
+/* Українське значення слова Стронга */
+.dict-uk-main { margin: 4px 0 2px; font-size: 1.05em; font-weight: 600; }
+.dict-ukg { font-weight: 600; }
+
+.dict-shade { margin: 4px 0 0; }
+.dict-sum .dict-pos h4 .faint { font-weight: 400; }
+
+/* Біблія поруч: пошук і вибраний вірш */
+.bside-row.hl { background: color-mix(in srgb, var(--min-ochre, #c9a227) 16%, transparent); border-radius: 6px; }
+.bside-found { display: flex; flex-direction: column; gap: 8px; }
+.bside-found-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bside-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.bside-hits button { all: unset; display: block; cursor: pointer; padding: 8px 6px; border-bottom: 1px solid var(--line, rgba(127,127,127,.2)); line-height: 1.45; }
+.bside-hits button:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+.bside-hits b { white-space: nowrap; }
+.bside-hits mark { background: color-mix(in srgb, var(--min-ochre, #c9a227) 35%, transparent); color: inherit; border-radius: 3px; }
+
+.sermon-made { display: flex; flex-direction: column; gap: 12px; padding: 12px 0; }
+.plan-read-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

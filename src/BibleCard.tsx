@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { BookOpen, Copy, Quote, X } from 'lucide-react'
 import { refTitle, TRANSLATIONS, verses, type Ref, type TranslationId } from './bible'
 
-export function BibleCard({ refv, tr, onTr, onInsert, onClose }: { refv: Ref; tr: TranslationId; onTr(t: TranslationId): void; onInsert(md: string): void; onClose(): void }) {
+export function BibleCard({ refv, tr, onTr, onInsert, onClose, onOpen }: { refv: Ref; tr: TranslationId; onTr(t: TranslationId): void; onInsert(md: string): void; onClose(): void; onOpen?(): void }) {
   const [state, setState] = useState<{ list?: { verse: number; text: string }[]; err?: string }>({})
   useEffect(() => {
     let live = true
@@ -54,6 +54,11 @@ export function BibleCard({ refv, tr, onTr, onInsert, onClose }: { refv: Ref; tr
           <button onClick={() => void navigator.clipboard?.writeText(`${plain} (${title}, ${name})`)}>
             <Copy size={14} /> Копіювати
           </button>
+          {onOpen && (
+            <button onClick={onOpen}>
+              <BookOpen size={14} /> Відкрити розділ
+            </button>
+          )}
         </footer>
       )}
     </div>

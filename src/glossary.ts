@@ -26,15 +26,37 @@ export type Hit = { index: number; length: number; term: Term }
 export type Matcher = (text: string) => Hit[]
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Один регулярний вираз на всі терміни; для довших слів — основа без закінчення + до 4 літер. */
+// Відмінкові закінчення українських іменників і прикметників. Основа терміна — без свого закінчення,
+// далі дозволено лише ці закінчення: «закон» знайде «закону», «законами», але не «заколот».
+const ENDS = 'а я и і ї у ю е є о ь ам ям ах ях ами ями ові еві єві ом ем єм ою ею єю ів їв ей ий ій ого ього ому ьому им ім их іх ими іми ої ую юю ая яя ов'.split(' ')
+const ENDS_RE = `(?:${[...ENDS].sort((a, b) => b.length - a.length).join('|')})?`
+const VOWEL_OR_SOFT = /[аеєиіїоуюяь']$/i
+
+/** Шаблон одного слова терміна з відмінками. */
+export function wordPattern(w: string): string {
+  if (/^[a-z]+$/i.test(w)) return `${escRe(w)}(?:s|es|ed|ing)?` // латиниця
+  if (w.length < 3 || !/\p{Script=Cyrillic}$/u.test(w)) return escRe(w)
+  // найдовше закінчення, після якого лишається основа хоча б з 3 літер
+  const end = ENDS.filter((e) => w.toLowerCase().endsWith(e) && w.length - e.length >= 3).sort((a, b) => b.length - a.length)[0] ?? ''
+  const stem = w.slice(0, w.length - end.length)
+  const stems = [escRe(stem)]
+  if (/ець$/i.test(w)) stems.push(escRe(w.slice(0, -3) + 'ц')) // отець → отця, отцеві
+  if (/ень$/i.test(w)) stems.push(escRe(w.slice(0, -3) + 'н')) // день → дня
+  // і в останньому закритому складі: дім → дому, ніч → ночі, сіль → солі
+  const ia = /^(.*)і([^аеєиіїоуюя'ь]ь?)$/i.exec(w)
+  if (ia && (!end || end === 'ь')) for (const v of ['о', 'е']) stems.push(escRe(ia[1] + v + ia[2].replace(/ь$/, '')))
+  const alts = stems.map((s) => `${s}${ENDS_RE}`)
+  // подвоєння приголосного в орудному відмінку: благодать → благодаттю, сіль → сіллю
+  const last = stem.slice(-1)
+  if (last && !VOWEL_OR_SOFT.test(last)) alts.push(`${escRe(stem)}${escRe(last)}ю`)
+  return alts.length > 1 ? `(?:${alts.join('|')})` : alts[0]
+}
+
+/** Один регулярний вираз на всі терміни; кожне слово терміна — основа + відоме закінчення. */
 export function compile(list: Term[]): Matcher | null {
   const terms = list.filter((t) => t.term.length >= 2).sort((a, b) => b.term.length - a.term.length)
   if (!terms.length) return null
-  const pat = terms.map((t) => {
-    const w = t.term
-    const stem = w.length >= 5 && /[\p{L}]$/u.test(w) ? w.slice(0, -1) : w
-    return `(${escRe(stem)}\\p{L}{0,${w.length >= 5 ? 4 : 2}})`
-  })
+  const pat = terms.map((t) => `(${t.term.trim().split(/\s+/).map(wordPattern).join('\\s+')})`)
   let re: RegExp
   try {
     re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${pat.join('|')})(?![\\p{L}\\p{N}])`, 'giu')

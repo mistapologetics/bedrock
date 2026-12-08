@@ -10,6 +10,8 @@ import type { ToolCtx } from './registry'
 import { derivedFrom, isGreek, isHebrew, parseId, searchStrong, type Lang, type Strong } from './dict/strongs'
 import { enToUk, enWiki, hebrewTitle, ukLookup, ukSuggest, type WikiPos } from './dict/wiki'
 import { equivalents } from './dict/equiv'
+import { ukGloss } from './dict/ukgloss'
+import { SumCard } from './dict/Sum'
 
 type Mode = 'auto' | 'uk' | 'en' | 'G' | 'H'
 type Kind = 'uk' | 'en' | 'G' | 'H'
@@ -97,7 +99,11 @@ export default function Dictionary(c: ToolCtx) {
   const cur = stack[stack.length - 1]
   const kind = cur ? detect(cur.word, cur.mode) : null
 
-  useEffect(() => input.current?.focus(), [])
+  useEffect(() => {
+    if (c.arg) go(c.arg)
+    else input.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const go: Go = (w, m = 'auto') => {
     const word = w.trim()
     if (!word) return
@@ -165,6 +171,7 @@ export default function Dictionary(c: ToolCtx) {
         <>
           <EquivCard key={'eq' + cur.word} word={cur.word} go={go} insert={insert} />
           <UkCard key={cur.word} word={cur.word} go={go} insert={insert} />
+          <SumCard key={"sum" + cur.word} word={cur.word} insert={insert} />
         </>
       )}
       {cur && kind === 'en' && <EnCard key={cur.word} word={cur.word} go={go} insert={insert} />}
@@ -185,7 +192,7 @@ function EquivCard({ word, go, insert }: { word: string; go: Go; insert: Insert 
   const md = () =>
     `\n> **${word}**` +
     (en.length ? ` — англ. ${en.join(', ')}` : '') +
-    [...greek, ...hebrew].map((e) => `\n> - ${e.lemma} (${e.translit}, ${e.id}) — ${e.def.replace(/^[\s,;]+/, '').split(';')[0]}`).join('') +
+    [...greek, ...hebrew].map((e) => `\n> - ${e.lemma} (${e.translit}, ${e.id}) — ${ukGloss(e.id) ? ukGloss(e.id) + '; ' : ''}${e.def.replace(/^[\s,;]+/, '').split(';')[0]}`).join('') +
     '\n'
   return (
     <section className="dict-sec dict-equiv">
@@ -534,7 +541,10 @@ function StrongList({ list, go }: { list: Strong[]; go: Go }) {
               {e.lemma}
             </b>
             <span className="faint">{e.translit}</span>
-            <span>{e.def.replace(/^[\s,;]+/, '').slice(0, 110)}</span>
+            <span>
+              {ukGloss(e.id) && <b className="dict-ukg">{ukGloss(e.id)}. </b>}
+              {e.def.replace(/^[\s,;]+/, '').slice(0, 110)}
+            </span>
           </button>
         </li>
       ))}
@@ -632,7 +642,8 @@ function StrongArticle({ e, go, insert }: { e: Strong; go: Go; insert: Insert })
     }
   }
   const def = e.def.replace(/^[\s,;]+/, '')
-  const md = `\n> **${e.lemma}** (${e.translit}${e.pron ? `, [${e.pron}]` : ''}, ${e.id}) — ${def}${e.kjv ? `\n> *KJV:* ${e.kjv}` : ''}\n`
+  const uk = ukGloss(e.id)
+  const md = `\n> **${e.lemma}** (${e.translit}${e.pron ? `, [${e.pron}]` : ''}, ${e.id}) — ${uk ? uk + '; ' : ''}${def}${e.kjv ? `\n> *KJV:* ${e.kjv}` : ''}\n`
   return (
     <section className="dict-sec">
       <header>
@@ -647,6 +658,7 @@ function StrongArticle({ e, go, insert }: { e: Strong; go: Go; insert: Insert })
         <span>{e.translit}</span>
         {e.pron && <span className="faint">[{e.pron}]</span>}
       </div>
+      {uk && <p className="dict-uk-main">{uk}</p>}
       <p className="dict-short">{def}</p>
       {e.kjv && (
         <p className="dict-rel">

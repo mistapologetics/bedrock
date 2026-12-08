@@ -35,6 +35,7 @@ import {
   Globe,
   RefreshCw,
   Search as SearchIcon,
+  Languages,
   Sun,
   Trash2,
   Undo2,
@@ -107,7 +108,7 @@ type Panel =
   | { type: 'migrate' }
   | { type: 'compress' }
   | { type: 'publish'; path: string }
-  | { type: 'tool'; id: string }
+  | { type: 'tool'; id: string; arg?: string }
 
 const flatFiles = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? flatFiles(e.children ?? []) : [e.path]))
 const flatDirs = (list: Entry[]): string[] => list.flatMap((e) => (e.kind === 'dir' ? [e.path, ...flatDirs(e.children ?? [])] : []))
@@ -152,6 +153,8 @@ export default function App() {
   const [splitRev, setSplitRev] = useState(0)
   const [typing, setTyping] = useState(false)
   const [caretLink, setCaretLink] = useState<string | null>(null)
+  // виділене в нотатці слово (1–3 слова) — для «Знайти в словнику»
+  const [selWord, setSelWord] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; open?: string; action?: { label: string; run(): void } } | null>(null)
   const [settings, setSettings] = useState<Settings>(emptySettings)
   const [inEditor, setInEditor] = useState(false)
@@ -337,6 +340,21 @@ export default function App() {
   const bibleOn = settings.modules.includes('bible')
   const bibleTr = (TRANSLATIONS.some((t) => t.id === settings.bible) ? settings.bible : 'UBIO') as TranslationId
   const modOn = (id: string) => settings.modules.includes(id)
+  const dictOn = modOn('dict')
+  useEffect(() => {
+    if (!dictOn) return setSelWord(null)
+    const onSel = () => {
+      const sel = document.getSelection()
+      const node = sel?.anchorNode
+      const el = node && (node.nodeType === 1 ? (node as Element) : node.parentElement)
+      const raw = sel && !sel.isCollapsed ? sel.toString() : ''
+      const text = raw.trim().replace(/\s+/g, ' ').replace(/^[^\p{L}]+|[^\p{L}'’]+$/gu, '')
+      const ok = !!el?.closest('.ProseMirror') && !/\n/.test(raw.trim()) && text.length >= 2 && text.length <= 40 && text.split(' ').length <= 3
+      setSelWord(ok ? text : null)
+    }
+    document.addEventListener('selectionchange', onSel)
+    return () => document.removeEventListener('selectionchange', onSel)
+  }, [dictOn])
   const toggleModule = (id: string) => void saveSettings({ ...settings, modules: settings.modules.includes(id) ? settings.modules.filter((m) => m !== id) : [...settings.modules, id] })
   const isPinned = (path: string) => settings.pinned.includes(path)
   const togglePin = (path: string) => {
@@ -797,13 +815,13 @@ export default function App() {
     for (const w of waiters) w(yes)
   }
 
-  async function attach(file: File) {
+  async function attach(file: File, opts?: { compress?: boolean }) {
     if (!vault) throw new Error('Сейф не відкрито')
     let webp: Blob | null = null
     const pref = getImgPref()
     if (pref !== 'never' && compressibleType(file.type)) {
       const out = await toWebp(file, file.name)
-      if (out && (pref === 'always' || (await askCompress(file.size, out.size)))) webp = out
+      if (out && (opts?.compress || pref === 'always' || (await askCompress(file.size, out.size)))) webp = out
     }
     const path = await saveAttachment(vault, file, webp)
     await load(vault)
@@ -956,6 +974,9 @@ export default function App() {
         say,
         bibleTr,
         close,
+        arg: panel?.type === 'tool' ? panel.arg : undefined,
+        openTool: (id, arg) => setPanel({ type: 'tool', id, arg }),
+        hasTool: modOn,
       }
     : null
 
@@ -1114,7 +1135,7 @@ export default function App() {
     ...(wide ? [{ id: 'split', label: split ? 'Закрити нотатку поруч' : 'Розділити екран: дві нотатки поруч', icon: <Columns2 size={17} />, run: () => (split ? setSplit(null) : current ? openBeside(current) : say('Спершу відкрийте нотатку')) }] : []),
     { id: 'graph', label: 'Граф зв’язків', icon: <Waypoints size={17} />, run: () => setPanel({ type: 'graph' }) },
     { id: 'modules', label: 'Модулі', icon: <Puzzle size={17} />, run: () => setPanel({ type: 'modules' }) },
-    ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
+    ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, group: 'Модулі', hint: 'модуль', icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
     { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .zip, .rar, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
     { id: 'compress', label: 'Стиснути зображення (звільнити місце)', icon: <ImageDown size={17} />, run: () => setPanel({ type: 'compress' }) },
@@ -1490,7 +1511,13 @@ export default function App() {
       )}
 
       {caretRef && bibleOn && !panel && current && isNote(current) && (
-        <BibleCard refv={caretRef} tr={bibleTr} onTr={(t) => void saveSettings({ ...settings, bible: t })} onInsert={(md) => editor?.block(md)} onClose={() => setCaretRef(null)} />
+        <BibleCard refv={caretRef} tr={bibleTr} onTr={(t) => void saveSettings({ ...settings, bible: t })} onInsert={(md) => editor?.block(md)} onClose={() => setCaretRef(null)} onOpen={modOn('bibleside') ? () => setPanel({ type: 'tool', id: 'bibleside', arg: `${caretRef.book}:${caretRef.chapter}:${caretRef.verses[0] ?? ''}` }) : undefined} />
+      )}
+
+      {selWord && !caretLink && !panel && (
+        <button className="link-chip" onMouseDown={(e) => e.preventDefault()} onClick={() => setPanel({ type: 'tool', id: 'dict', arg: selWord })}>
+          <Languages size={16} /> Знайти в словнику «{selWord}»
+        </button>
       )}
 
       {caretLink && !panel && (
@@ -1767,7 +1794,7 @@ export default function App() {
       {panel?.type === 'tool' && vault && toolView && (
         <Sheet onClose={close} title={toolDef?.name} wide className="tool-sheet">
           <div className="sheet-body">
-            <Suspense fallback={<div className="editor-wait" />}>{(() => { const V = toolView; return <V {...toolCtx!} /> })()}</Suspense>
+            <Suspense fallback={<div className="editor-wait" />}>{(() => { const V = toolView; return <V key={panel.id + '|' + (panel.arg ?? '')} {...toolCtx!} /> })()}</Suspense>
           </div>
         </Sheet>
       )}

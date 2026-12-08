@@ -3,11 +3,12 @@
 import { createStore, get, set } from 'idb-keyval'
 
 export type Lang = 'G' | 'H'
-export type Strong = { id: string; lang: Lang; n: number; lemma: string; translit: string; pron: string; def: string; kjv: string; deriv: string }
-type Row = [number, string, string, string, string, string, string]
+/** freq — скільки разів номер трапляється в KJV із номерами Стронга (уживаність слова в Біблії) */
+export type Strong = { id: string; lang: Lang; n: number; lemma: string; translit: string; pron: string; def: string; kjv: string; deriv: string; freq: number }
+type Row = [number, string, string, string, string, string, string, number?]
 type Lex = { list: Strong[]; byNum: Map<number, Strong>; byLemma: Map<string, Strong[]>; byTranslit: Map<string, Strong[]> }
 
-const VERSION = 2
+const VERSION = 3
 const store = createStore('bedrock-dict', 'data')
 const loading: Partial<Record<Lang, Promise<Lex>>> = {}
 
@@ -42,8 +43,8 @@ async function load(lang: Lang): Promise<Lex> {
   }
   const lex: Lex = { list: [], byNum: new Map(), byLemma: new Map(), byTranslit: new Map() }
   const add = (m: Map<string, Strong[]>, k: string, e: Strong) => (m.get(k) ?? m.set(k, []).get(k)!).push(e)
-  for (const [n, lemma, translit, pron, def, kjv, deriv] of data.rows) {
-    const e: Strong = { id: `${lang}${n}`, lang, n, lemma, translit, pron, def, kjv, deriv }
+  for (const [n, lemma, translit, pron, def, kjv, deriv, freq = 0] of data.rows) {
+    const e: Strong = { id: `${lang}${n}`, lang, n, lemma, translit, pron, def, kjv, deriv, freq }
     lex.list.push(e)
     lex.byNum.set(n, e)
     add(lex.byLemma, foldFor(lang, lemma), e)
@@ -67,7 +68,10 @@ export async function byId(id: string) {
 export async function derivedFrom(e: Strong) {
   const lex = await lexicon(e.lang)
   const re = new RegExp(`\\b${e.lang}0*${e.n}\\b`)
-  return lex.list.filter((x) => x !== e && re.test(x.deriv)).slice(0, 30)
+  return lex.list
+    .filter((x) => x !== e && re.test(x.deriv))
+    .sort((a, b) => b.freq - a.freq)
+    .slice(0, 30)
 }
 
 /**
@@ -85,8 +89,10 @@ function rank(q: string, e: Strong) {
   if (e.lemma.normalize('NFC') === q.normalize('NFC')) r += 3
   else if (e.lang === 'H' && looseVowels(e.lemma) === looseVowels(q)) r += 2
   if (!/^\p{Lu}/u.test(e.translit)) r += 2
-  return r
+  return r + uses(e)
 }
+/** Бал за вживаність: 0 (не трапляється) … ~2,5 (тисячі разів) — щоб звичне слово йшло раніше за рідкісне. */
+export const uses = (e: Strong) => Math.log10(1 + e.freq) / 1.5
 
 /**
  * Пошук: номер Стронга; грецьке/гебрейське слово (без огляду на наголоси, придихи й голосні);
@@ -107,7 +113,7 @@ export async function searchStrong(q: string, only?: Lang): Promise<Strong[]> {
       const k = foldFor(lang, s)
       push([...(lex.byLemma.get(k) ?? [])].sort((a, b) => rank(s, b) - rank(s, a)))
       // початок слова — якщо точного збігу немає або їх мало
-      if (out.length < 8) push(lex.list.filter((e) => foldFor(lang, e.lemma).startsWith(k)).sort((a, b) => a.lemma.length - b.lemma.length).slice(0, 12))
+      if (out.length < 8) push(lex.list.filter((e) => foldFor(lang, e.lemma).startsWith(k)).sort((a, b) => a.lemma.length - b.lemma.length || b.freq - a.freq).slice(0, 12))
     } else {
       const k = foldLatin(s)
       push(lex.byTranslit.get(k))
@@ -121,10 +127,10 @@ export async function searchStrong(q: string, only?: Lang): Promise<Strong[]> {
         const head = e.def.split(/[;:]/)[0]
         if (word.test(head)) r += 2
         if (/^\p{Lu}/u.test(e.translit)) r -= 3
-        return r + Math.min(items.length, 12) / 4
+        return r + uses(e) * 1.5
       }
       push(lex.list.filter((e) => word.test(e.kjv)).sort((a, b) => score(b) - score(a)).slice(0, 12))
-      push(lex.list.filter((e) => word.test(e.def)).sort((a, b) => a.def.length - b.def.length).slice(0, 8))
+      push(lex.list.filter((e) => word.test(e.def)).sort((a, b) => b.freq - a.freq).slice(0, 8))
     }
   }
   return out.slice(0, 20)

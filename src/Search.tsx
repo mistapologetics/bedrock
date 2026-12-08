@@ -5,7 +5,7 @@ import { mineralOf, mineralStyle } from './strata'
 import { dirName } from './vault'
 import { Kbd, Sheet } from './ui'
 
-export type Command = { id: string; label: string; icon: React.ReactNode; keys?: string; run(): void }
+export type Command = { id: string; label: string; icon: React.ReactNode; keys?: string; group?: string; hint?: string; run(): void }
 
 // Уривок без розмітки markdown — читається як звичайний текст
 const plain = (t: string) => t.replace(/\[\[([^\]|]*)(\|[^\]]*)?\]\]/g, '$1').replace(/[*_`>#]+/g, '').replace(/^\s*[-+]\s+/, '').replace(/\s+/g, ' ')
@@ -41,7 +41,7 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
       style: mineralStyle(mineralOf(p)),
       run: () => onOpen(p),
     })
-    const cmdRow = (c: Command): Row => ({ key: 'cmd:' + c.id, group: 'Дії', label: c.label, icon: c.icon, keys: c.keys, run: c.run })
+    const cmdRow = (c: Command): Row => ({ key: 'cmd:' + c.id, group: c.group ?? 'Дії', label: c.label, hint: c.hint, icon: c.icon, keys: c.keys, run: c.run })
     if (!s) return [...recent.slice(0, 6).map((p) => fileRow(p, 'Нещодавні')), ...commands.map(cmdRow)]
 
     if (s.startsWith('#')) {
@@ -66,10 +66,17 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
       .filter((d) => d.split('/').pop()!.toLowerCase().includes(s))
       .slice(0, 6)
       .map((d) => ({ key: 'dir:' + d, group: 'Папки', label: d.split('/').pop()!, hint: dirName(d), icon: <Folder size={17} />, style: mineralStyle(mineralOf(d + '/')), run: () => onDir(d) }))
-    const out = [...byName.map((p) => fileRow(p)), ...folders, ...byText.map(([p, t]) => fileRow(p, 'У тексті', plain(snippet(t, s, 90))))]
-    // спершу команди, назва яких починається з набраного («Картки» — раніше за «Нова дошка (картки…)»)
-    const starts = (c: Command) => (c.label.toLowerCase().startsWith(s) ? 0 : 1)
-    out.push(...commands.filter((c) => c.label.toLowerCase().includes(s)).sort((a, b) => starts(a) - starts(b)).map(cmdRow))
+    // Команди й модулі, назва яких починається з набраного, — найперше («Щоденник» відкриває модуль, а не однойменну папку);
+    // решта збігів серед команд — після нотаток.
+    const starts = (c: Command) => c.label.toLowerCase().startsWith(s)
+    const hit = commands.filter((c) => c.label.toLowerCase().includes(s))
+    const out = [
+      ...hit.filter(starts).map(cmdRow),
+      ...byName.map((p) => fileRow(p)),
+      ...folders,
+      ...byText.map(([p, t]) => fileRow(p, 'У тексті', plain(snippet(t, s, 90)))),
+      ...hit.filter((c) => !starts(c)).map(cmdRow),
+    ]
     if (!files.some((p) => stem(p).toLowerCase() === s)) out.push({ key: 'new', group: 'Створити', label: `Нова нотатка «${q.trim()}»`, icon: <FilePlus size={17} />, run: () => onCreate(q.trim()) })
     return out
   }, [q, files, dirs, index, recent, commands, onOpen, onCreate, onDir])

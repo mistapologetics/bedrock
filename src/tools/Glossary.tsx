@@ -48,6 +48,11 @@ export default function Glossary(c: ToolCtx) {
           <button type="button" className="linkish small" onClick={() => c.open(GLOSSARY_FILE)} disabled={!c.files.includes(GLOSSARY_FILE)}>
             Відкрити нотатку «Глосарій»
           </button>
+          {c.hasTool('cards') && list.length > 0 && (
+            <button type="button" className="linkish small" onClick={() => c.openTool('cards')}>
+              Повторювати в «Картках»
+            </button>
+          )}
         </div>
       </form>
       {!list.length ? (

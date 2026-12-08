@@ -1,11 +1,13 @@
 // Біблія поруч: розділ українською й поруч — KJV з номерами Стронга. Натиснете англійське слово —
 // і видно, яке грецьке чи гебрейське слово стоїть в оригіналі й що воно означає (лексикон на пристрої).
 // Можна також поставити поруч грецький (TR) чи гебрейський (WLC) текст. Вірш — у нотатку одним дотиком.
-import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, CornerDownLeft, X } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ArrowLeft, ChevronLeft, ChevronRight, CornerDownLeft, X } from 'lucide-react'
 import { createStore, get, set } from 'idb-keyval'
 import { bookName, CHAPTERS, chapter, findRefs, TRANSLATIONS } from '../bible'
 import { byId, type Strong } from './dict/strongs'
+import { ukGloss } from './dict/ukgloss'
+import { queryRe, searchBible, type Hit } from './bibleSearch'
 import type { ToolCtx } from './registry'
 
 type Tok = { text: string; ids: string[] }
@@ -17,6 +19,22 @@ const RIGHT = [
   { id: 'TR', name: 'Грецький (TR)' },
   { id: 'WLC', name: 'Гебрейський (WLC)' },
 ]
+type Found = { q: string; tr: string; list: Hit[]; shown: number; busy: boolean; err?: string }
+const PAGE = 100
+/** Текст знахідки з підсвіченими збігами. */
+function marked(text: string, q: string) {
+  const re = queryRe(q)
+  if (!re) return text
+  const out: ReactNode[] = []
+  let last = 0
+  for (const m of text.matchAll(re)) {
+    if (m.index! > last) out.push(text.slice(last, m.index))
+    out.push(<mark key={m.index}>{m[0]}</mark>)
+    last = m.index! + m[0].length
+  }
+  out.push(text.slice(last))
+  return out
+}
 const BOOKS = Array.from({ length: 66 }, (_, i) => i + 1)
 const POS = 'bedrock.bibleside'
 
@@ -53,8 +71,12 @@ async function rawChapter(tr: string, book: number, ch: number): Promise<{ verse
 
 export default function BibleSide(c: ToolCtx) {
   const saved = JSON.parse(localStorage.getItem(POS) ?? 'null') as { book: number; ch: number; left: string; right: string } | null
-  const [book, setBook] = useState(saved?.book ?? 43)
-  const [ch, setCh] = useState(saved?.ch ?? 1)
+  // c.arg — «книга:розділ[:вірш]» (відкрито з картки вірша, плану читання, пошуку)
+  const start = /^(\d+):(\d+)(?::(\d+))?/.exec(c.arg ?? '')
+  const [book, setBook] = useState(start ? Number(start[1]) : (saved?.book ?? 43))
+  const [ch, setCh] = useState(start ? Number(start[2]) : (saved?.ch ?? 1))
+  const [hl, setHl] = useState<number | null>(start?.[3] ? Number(start[3]) : null)
+  const [found, setFound] = useState<Found | null>(null)
   const [left, setLeft] = useState(saved?.left ?? c.bibleTr)
   const [right, setRight] = useState(saved?.right ?? 'KJV')
   const [rows, setRows] = useState<Row[] | null>(null)
@@ -105,12 +127,41 @@ export default function BibleSide(c: ToolCtx) {
     setBook(b)
     setCh(cc)
   }
+  // після завантаження розділу — прокрутити до вибраного вірша
+  useEffect(() => {
+    if (!rows || hl === null) return
+    document.getElementById('bv-' + hl)?.scrollIntoView({ block: 'center' })
+  }, [rows, hl])
+
   const doJump = () => {
-    const r = findRefs(/\d+:\d+/.test(jump) ? jump : jump.trim() + ':1')[0]?.ref
-    if (!r) return c.say('Не розпізнав. Приклад: Ів 3 або Рим 8:28')
-    setBook(r.book)
-    setCh(r.chapter)
-    setJump('')
+    const q = jump.trim()
+    if (!q) return
+    const r = /\d/.test(q) ? findRefs(/\d+:\d+/.test(q) ? q : q + ':1')[0]?.ref : undefined
+    if (r) {
+      setBook(r.book)
+      setCh(r.chapter)
+      setHl(/\d+:\d+/.test(q) ? (r.verses[0] ?? null) : null)
+      setJump('')
+      setFound(null)
+      return
+    }
+    void search(q)
+  }
+  // Пошук слова (з відмінками) по всій Біблії у вибраному перекладі — текст перекладу лежить на пристрої
+  const search = async (q: string) => {
+    setFound({ q, tr: left, list: [], shown: PAGE, busy: true })
+    try {
+      const list = await searchBible(left, q)
+      setFound({ q, tr: left, list, shown: PAGE, busy: false })
+    } catch (e) {
+      setFound({ q, tr: left, list: [], shown: PAGE, busy: false, err: (e as Error).message })
+    }
+  }
+  const openHit = (h: Hit) => {
+    setBook(h.book)
+    setCh(h.chapter)
+    setHl(h.verse)
+    setFound(null)
   }
   const showWord = async (t: Tok) => {
     const list = (await Promise.all(t.ids.map((id) => byId(id).catch(() => null)))).filter((e): e is Strong => !!e)
@@ -135,7 +186,7 @@ export default function BibleSide(c: ToolCtx) {
   }
   const insertWord = (e: Strong) => {
     if (!c.note) return c.say('Спершу відкрийте нотатку')
-    const md = `\n> **${e.lemma}** (${e.translit}, ${e.id}) — ${e.def.replace(/^[\s,;]+/, '')}\n> *${bookName(book)} ${ch}* · у KJV: ${word?.text ?? ''}\n`
+    const md = `\n> **${e.lemma}** (${e.translit}, ${e.id}) — ${ukGloss(e.id) ? ukGloss(e.id) + '; ' : ''}${e.def.replace(/^[\s,;]+/, '')}\n> *${bookName(book)} ${ch}* · у KJV: ${word?.text ?? ''}\n`
     void c.append(c.note, md).then(() => c.say('Додано в нотатку', c.note!))
   }
   const title = useMemo(() => `${bookName(book)} ${ch}`, [book, ch])
@@ -164,7 +215,7 @@ export default function BibleSide(c: ToolCtx) {
           <ChevronRight size={18} />
         </button>
         <form className="bside-jump" onSubmit={(e) => (e.preventDefault(), doJump())}>
-          <input className="input" value={jump} onChange={(e) => setJump(e.target.value)} placeholder="Перейти: Рим 8" />
+          <input className="input" value={jump} onChange={(e) => setJump(e.target.value)} placeholder="Рим 8 або слово: благодать" aria-label="Перейти до місця або знайти слово" />
         </form>
       </div>
       <div className="tool-bar bside-trs">
@@ -202,6 +253,7 @@ export default function BibleSide(c: ToolCtx) {
                 <span>{e.translit}</span>
                 <code className="faint">{e.id}</code>
               </div>
+              {ukGloss(e.id) && <p className="dict-uk-main">{ukGloss(e.id)}</p>}
               <p className="dict-short">{e.def.replace(/^[\s,;]+/, '')}</p>
               {e.kjv && (
                 <p className="dict-rel">
@@ -216,14 +268,48 @@ export default function BibleSide(c: ToolCtx) {
         </div>
       )}
 
-      {err && <p className="error">{err}</p>}
-      {!rows && !err && <p className="hint dict-wait">Завантажую {title}…</p>}
-      {rows && (
+      {found && (
+        <div className="bside-found">
+          <div className="bside-found-head">
+            <button className="btn ghost" onClick={() => setFound(null)}>
+              <ArrowLeft size={15} /> До розділу
+            </button>
+            <span>
+              «{found.q}» · {TRANSLATIONS.find((t) => t.id === found.tr)?.name ?? found.tr}
+              {!found.busy && !found.err && <span className="faint"> — віршів: {found.list.length}</span>}
+            </span>
+          </div>
+          {found.err && <p className="error">{found.err}</p>}
+          {!found.busy && !found.err && !found.list.length && <p className="hint">Нічого не знайдено. Спробуйте іншу форму слова або синонім.</p>}
+          <ul className="bside-hits">
+            {found.list.slice(0, found.shown).map((h) => (
+              <li key={`${h.book}:${h.chapter}:${h.verse}`}>
+                <button onClick={() => openHit(h)}>
+                  <b>
+                    {bookName(h.book)} {h.chapter}:{h.verse}
+                  </b>{' '}
+                  {marked(h.text, found.q)}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {found.busy && <p className="hint dict-wait">Шукаю… (першого разу переклад завантажується на пристрій — 2–3 МБ)</p>}
+          {!found.busy && found.list.length > found.shown && (
+            <button className="btn ghost" onClick={() => setFound({ ...found, shown: found.shown + PAGE })}>
+              Показати ще ({found.list.length - found.shown})
+            </button>
+          )}
+        </div>
+      )}
+
+      {!found && err && <p className="error">{err}</p>}
+      {!found && !rows && !err && <p className="hint dict-wait">Завантажую {title}…</p>}
+      {!found && rows && (
         <div className={`bside-text ${rightOk ? '' : 'one'}`}>
           <h3>{title}</h3>
           {!rightOk && <p className="hint small">{right === 'TR' ? 'Грецький текст є лише для Нового Заповіту.' : 'Гебрейський текст є лише для Старого Заповіту.'}</p>}
           {rows.map((r) => (
-            <div key={r.verse} className={`bside-row ${picked.has(r.verse) ? 'on' : ''}`}>
+            <div key={r.verse} id={'bv-' + r.verse} className={`bside-row ${picked.has(r.verse) ? 'on' : ''} ${hl === r.verse ? 'hl' : ''}`}>
               <button className="bside-n" title="Позначити вірш" onClick={() => togglePick(r.verse)}>
                 {r.verse}
               </button>

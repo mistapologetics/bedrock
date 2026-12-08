@@ -2,7 +2,7 @@
 // пункти з віршами, ілюстрації, заклик. Результат — звичайна нотатка в «Проповіді», яку можна
 // правити далі й показати в «Суфлері». Чернетка форми зберігається, поки нотатку не створено.
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, BookOpen, Clock, FilePlus, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, Clock, FilePlus, FileText, MonitorPlay, Plus, Trash2 } from 'lucide-react'
 import { findRefs, refTitle, TRANSLATIONS, verses } from '../bible'
 import type { ToolCtx } from './registry'
 
@@ -29,6 +29,7 @@ async function quote(tr: string, raw: string) {
 export default function Sermon(c: ToolCtx) {
   const [d, setD] = useState<Draft>(() => ({ ...empty(), ...(JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) }))
   const [busy, setBusy] = useState(false)
+  const [made, setMade] = useState<string | null>(null) // щойно створена нотатка
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(d)), [d])
   const up = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }))
   const upPoint = (i: number, p: Partial<Point>) => setD((x) => ({ ...x, points: x.points.map((pt, j) => (j === i ? { ...pt, ...p } : pt)) }))
@@ -67,12 +68,35 @@ export default function Sermon(c: ToolCtx) {
       await c.write(path, parts.join('\n'))
       localStorage.removeItem(KEY)
       setD(empty())
-      c.say('Конспект створено', path)
-      c.open(path)
+      setMade(path)
     } finally {
       setBusy(false)
     }
   }
+
+  if (made)
+    return (
+      <div className="tool sermon">
+        <div className="sermon-made">
+          <p>
+            Конспект створено: <b>{made.replace(/^.*\//, '').replace(/\.md$/, '')}</b>
+          </p>
+          <div className="row-btns">
+            <button className="btn primary" onClick={() => c.open(made)}>
+              <FileText size={16} /> Відкрити нотатку
+            </button>
+            {c.hasTool('prompter') && (
+              <button className="btn ghost" onClick={() => c.openTool('prompter', made)}>
+                <MonitorPlay size={16} /> Показати в «Суфлері»
+              </button>
+            )}
+            <button className="btn ghost" onClick={() => setMade(null)}>
+              <Plus size={16} /> Новий конспект
+            </button>
+          </div>
+        </div>
+      </div>
+    )
 
   return (
     <div className="tool sermon">

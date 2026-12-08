@@ -112,7 +112,7 @@ export default function MindMap(c: ToolCtx) {
     g.drawImage(img, 20 * k, 20 * k, width * k, height * k)
     const blob = await new Promise<Blob | null>((ok) => cv.toBlob(ok, 'image/png'))
     if (!blob) return
-    const saved = await c.attach(new File([blob], `мапа-${stem(path)}.png`, { type: 'image/png' }))
+    const saved = await c.attach(new File([blob], `мапа-${stem(path)}.png`, { type: 'image/png' }), { compress: true })
     await c.append(c.note, `\n![Мапа думок: ${stem(path)}](${encodeURI(saved)})\n`)
     c.say('Мапу вставлено в нотатку', c.note)
   }

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, RotateCcw } from 'lucide-react'
 import { createStore, get, set } from 'idb-keyval'
 import { stem } from '../md'
+import { GLOSSARY_FILE, parseGlossary } from '../glossary'
 import type { ToolCtx } from './registry'
 
 type Card = { id: string; q: string; a: string; path: string }
@@ -50,7 +51,17 @@ const when = (m: Memo, g: number) => {
 }
 
 export default function Flashcards(c: ToolCtx) {
-  const cards = useMemo(() => findCards(c.index), [c.index])
+  // терміни з «Глосарію» (якщо модуль увімкнено) — окрема колода: термін → пояснення
+  const withGloss = c.hasTool('glossary')
+  const cards = useMemo(() => {
+    const list = findCards(c.index)
+    const gloss = withGloss ? c.index.get(GLOSSARY_FILE) : undefined
+    if (gloss)
+      for (const t of parseGlossary(gloss))
+        if (t.def && !list.some((x) => x.path === GLOSSARY_FILE && x.q === plain(t.term)))
+          list.push({ id: hash(GLOSSARY_FILE + '\u0000' + t.term), q: plain(t.term), a: plain(t.def), path: GLOSSARY_FILE })
+    return list
+  }, [c.index, withGloss])
   const key = `memo:${c.vault.name}`
   const [memo, setMemo] = useState<Record<string, Memo> | null>(null)
   const [deck, setDeck] = useState<string | null>(null) // шлях нотатки або '*' — усі

@@ -48,7 +48,7 @@ const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).
 
 export default function Prompter(c: ToolCtx) {
   const notes = c.files.filter((f) => f.toLowerCase().endsWith('.md'))
-  const [path, setPath] = useState(c.note ?? '')
+  const [path, setPath] = useState(c.arg ?? c.note ?? '')
   const [text, setText] = useState<string | null>(null)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(() => Number(localStorage.getItem('bedrock.prompter.speed')) || 40) // пікселів на секунду
