@@ -43,6 +43,7 @@ import {
   LayoutDashboard,
   FileInput,
   FolderOutput,
+  Type,
   X,
 } from 'lucide-react'
 import { ATTACH_DIR, cleanTrash, emptySettings, moveHistory, purgeTrash, readSettings, restoreTrash, SETTINGS, snapshot, toTrash, writeSettings, type Settings, type TrashItem } from './data'
@@ -77,6 +78,10 @@ import { compressibleType, getImgPref, mb, setImgPref, toWebp } from './imagePac
 import { pushEnabled, reminderKey, uploadReminders } from './cloud'
 import type { LiveRoom } from './live'
 import { TOOLS, toolById, type ToolCtx } from './tools/registry'
+import { Look } from './LookSheet'
+import { takeShare } from './shareIn'
+import { addToInbox, INBOX } from './inbox'
+import { FONTS, getFont, setSkin } from './look'
 import { captureToken, SIGNED_OUT, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
 import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
 import { BINARY, isAtt } from './sync'
@@ -109,6 +114,7 @@ type Panel =
   | { type: 'graph' }
   | { type: 'table'; dir: string }
   | { type: 'modules' }
+  | { type: 'look' }
   | { type: 'import' }
   | { type: 'migrate' }
   | { type: 'compress' }
@@ -367,7 +373,7 @@ export default function App() {
     document.addEventListener('selectionchange', onSel)
     return () => document.removeEventListener('selectionchange', onSel)
   }, [dictOn])
-  const toggleModule = (id: string) => void saveSettings({ ...settings, modules: settings.modules.includes(id) ? settings.modules.filter((m) => m !== id) : [...settings.modules, id] })
+  const toggleModule = (id: string) => (id === 'themes' && settings.modules.includes(id) && setSkin(''), void saveSettings({ ...settings, modules: settings.modules.includes(id) ? settings.modules.filter((m) => m !== id) : [...settings.modules, id] }))
   const isPinned = (path: string) => settings.pinned.includes(path)
   const togglePin = (path: string) => {
     const on = isPinned(path)
@@ -714,18 +720,18 @@ export default function App() {
     if (vault) localStorage.removeItem(`bedrock.last:${vault.name}`)
   }
 
-  async function createNote(dir: string, name: string, t: Template) {
+  async function createNote(dir: string, name: string, t: Template, values?: Record<string, string>) {
     if (!vault) return
     const path = await freeName(vault, dir, name, NOTE_EXT)
-    await vault.write(path, fill(t, name))
+    await vault.write(path, fill(t, name, values))
     await load(vault)
     await openFile(path)
     syncSoon()
   }
 
-  async function create(kind: Kind, dir: string, name: string, t: Template) {
+  async function create(kind: Kind, dir: string, name: string, t: Template, values?: Record<string, string>) {
     if (!vault) return
-    if (kind === 'note') return createNote(dir, name, t)
+    if (kind === 'note') return createNote(dir, name, t, values)
     if (kind === 'canvas') {
       const path = await freeName(vault, dir, name, CANVAS_EXT)
       await vault.write(path, JSON.stringify({ nodes: [], edges: [] }, null, '	'))
@@ -1188,6 +1194,41 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault])
 
+  // Модуль «Резервні копії»: нагадуємо, коли минув тиждень
+  const backupNagged = useRef('')
+  useEffect(() => {
+    if (!vault || !modOn('backup') || backupNagged.current === vault.name) return
+    backupNagged.current = vault.name
+    const last = Number(localStorage.getItem(`bedrock.backup:${vault.name}`)) || 0
+    if (Date.now() - last > 7 * 86400_000) setTimeout(() => say(last ? 'Минуло понад тиждень від останньої резервної копії' : 'Резервної копії ще не було', undefined, { label: 'Зробити', run: () => setPanel({ type: 'tool', id: 'backup' }) }), 4000)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault, settings.modules])
+
+  // Поділилися з іншої програми (телефон, розширення браузера) — усе лягає у «Вхідні»
+  useEffect(() => {
+    if (!vault || !location.search.includes('share')) return
+    void (async () => {
+      const got = await takeShare()
+      if (!got) return
+      try {
+        const lines: string[] = []
+        for (const f of got.files) {
+          if (/^text\//.test(f.type) || /\.(md|txt)$/i.test(f.name)) lines.push((await f.text()).slice(0, 4000))
+          else {
+            const path = await attach(f, { compress: getImgPref() === 'never' ? false : undefined })
+            lines.push(f.type.startsWith('image/') ? `![](${path.replace(/[ ()]/g, encodeURIComponent)})` : `[[${path}]]`)
+          }
+        }
+        await addToInbox(vault, { title: got.title, text: [got.text, ...lines].filter(Boolean).join(' '), url: got.url })
+        await refresh()
+        say('Додано у «Вхідні»', INBOX)
+      } catch (e) {
+        say('Не вдалося додати: ' + (e as Error).message)
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault])
+
   const jumpTo = (i: number) => {
     setPanel(null)
     document.querySelectorAll('.editor .ProseMirror :is(h1,h2,h3,h4,h5,h6)')[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -1213,6 +1254,7 @@ export default function App() {
     ...(wide ? [{ id: 'split', label: split ? 'Закрити нотатку поруч' : 'Розділити екран: дві нотатки поруч', icon: <Columns2 size={17} />, run: () => (split ? setSplit(null) : current ? openBeside(current) : say('Спершу відкрийте нотатку')) }] : []),
     { id: 'graph', label: 'Граф зв’язків', icon: <Waypoints size={17} />, run: () => setPanel({ type: 'graph' }) },
     { id: 'modules', label: 'Модулі', icon: <Puzzle size={17} />, run: () => setPanel({ type: 'modules' }) },
+    { id: 'look', label: 'Вигляд: шрифт і розмір тексту', icon: <Type size={17} />, run: () => setPanel({ type: 'look' }) },
     ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, group: 'Модулі', hint: 'модуль', icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
     { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .zip, .rar, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
@@ -1473,7 +1515,6 @@ export default function App() {
                 resolveUrl={(url) => resolveImage(vault, url, current)}
                 onReady={setEditor}
                 bible={bibleOn}
-                highlight={modOn('highlight')}
                 glossary={glossary}
                 onCaretBible={setCaretRef}
                 readOnly={readOnly}
@@ -1569,7 +1610,6 @@ export default function App() {
           names={linkNames}
           embed={embedOf}
           bible={bibleOn}
-          highlight={modOn('highlight')}
           glossary={glossary}
           readOnly={readOnly}
           resolveUrl={(url) => resolveImage(vault, url, split)}
@@ -1670,7 +1710,7 @@ export default function App() {
           {navPanel}
         </Sheet>
       )}
-      {panel?.type === 'search' && <Search files={files} dirs={dirs} onDir={(d) => (revealInNav(d + '/x'), openNav())} index={index} recent={recent} commands={commands} initial={panel.q} onOpen={openFile} onCreate={(name) => createNote(here, name, TEMPLATES[0])} onClose={close} />}
+      {panel?.type === 'search' && <Search files={files} dirs={dirs} onDir={(d) => (revealInNav(d + '/x'), openNav())} index={index} recent={recent} commands={commands} initial={panel.q} onOpen={openFile} onCreate={(name) => createNote(here, name, TEMPLATES[0])} onClose={close} ocr={modOn('ocr') && vault ? (q) => import('./ocr').then((m) => m.searchOcr(vault.name, q)) : undefined} />}
       {panel?.type === 'create' && <CreateSheet dirs={dirs} dir={panel.dir} kind={panel.kind} template={panel.template} onCreate={create} onClose={close} />}
       {panel?.type === 'name' && <NameDialog {...panel} onClose={close} />}
       {panel?.type === 'links' && current && (
@@ -1789,6 +1829,11 @@ export default function App() {
                 {t.icon} {t.name}
               </button>
             ))}
+            <button onClick={() => setPanel({ type: 'look' })}>
+              <Type size={18} />
+              <span className="grow">Шрифт і розмір тексту</span>
+              <span className="menu-note">{FONTS.find((f) => f.id === getFont())?.name}</span>
+            </button>
             <button onClick={() => setPanel({ type: 'modules' })}>
               <Puzzle size={18} />
               <span className="grow">Модулі</span>
@@ -1819,6 +1864,11 @@ export default function App() {
         </Sheet>
       )}
       {inviteCode && !panel && <InviteSheet code={inviteCode} signedIn={!!token} canFolder={canOpenFolders()} onLogin={() => (location.href = loginUrl())} onJoined={joinShared} onClose={() => (dropInvite(), setInviteCode(null))} />}
+      {panel?.type === 'look' && (
+        <Sheet onClose={close} title="Вигляд">
+          <Look />
+        </Sheet>
+      )}
       {panel?.type === 'modules' && (
         <Sheet onClose={close} title="Модулі">
           <Modules isOn={modOn} onToggle={toggleModule} onOpen={(id) => setPanel({ type: 'tool', id })} bibleTr={bibleTr} onTr={(t) => void saveSettings({ ...settings, bible: t })} />
@@ -1895,6 +1945,7 @@ export default function App() {
           encrypted={!!link?.encrypted}
           onSignIn={() => (location.href = loginUrl())}
           onUrl={(url) => setPropIn(panel.path, PUBLISHED_PROP, url)}
+          onCover={(v) => setPropIn(panel.path, 'обкладинка', v)}
           onClose={close}
         />
       )}

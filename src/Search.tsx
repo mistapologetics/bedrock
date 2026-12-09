@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CornerDownLeft, FilePlus, FileText, Folder, Hash, PenTool, LayoutDashboard, Search as SearchIcon } from 'lucide-react'
 import { isCanvas, isDrawing, snippet, stem, tags } from './md'
 import { mineralOf, mineralStyle } from './strata'
@@ -9,6 +9,20 @@ export type Command = { id: string; label: string; icon: React.ReactNode; keys?:
 
 // Уривок без розмітки markdown — читається як звичайний текст
 const plain = (t: string) => t.replace(/\[\[([^\]|]*)(\|[^\]]*)?\]\]/g, '$1').replace(/[*_`>#]+/g, '').replace(/^\s*[-+]\s+/, '').replace(/\s+/g, ' ')
+
+/** Нечіткий збіг: літери набраного йдуть у назві по порядку («пнт» → «План на тиждень»); початки слів важать більше. */
+function fuzzy(name: string, s: string) {
+  const n = name.toLowerCase()
+  let at = -1
+  let score = 0
+  for (const ch of s) {
+    const i = n.indexOf(ch, at + 1)
+    if (i < 0) return 0
+    score += i === 0 || /[\s/_-]/.test(n[i - 1]) ? 3 : i === at + 1 ? 2 : 1
+    at = i
+  }
+  return score / n.length
+}
 
 type Row = { key: string; group: string; label: string; hint?: string; icon: React.ReactNode; keys?: string; style?: React.CSSProperties; run(): void }
 
@@ -23,12 +37,21 @@ type Props = {
   onOpen(p: string): void
   onCreate(name: string): void
   onClose(): void
+  /** модуль «Текст на фото»: знайти слово на картинках і в PDF */
+  ocr?: (q: string) => Promise<{ path: string; snippet: string }[]>
 }
 
 // Один пошук для всього: назви, текст нотаток, #теги, дії й «створити нову».
-export function Search({ files, dirs, onDir, index, recent, commands, initial = '', onOpen, onCreate, onClose }: Props) {
+export function Search({ files, dirs, onDir, index, recent, commands, initial = '', onOpen, onCreate, onClose, ocr }: Props) {
   const [q, setQ] = useState(initial)
   const [sel, setSel] = useState(0)
+  const [pics, setPics] = useState<{ path: string; snippet: string }[]>([])
+  useEffect(() => {
+    const s = q.trim()
+    if (!ocr || s.length < 3 || /^[#>]/.test(s)) return setPics([])
+    const t = setTimeout(() => void ocr(s).then(setPics), 250)
+    return () => clearTimeout(t)
+  }, [q, ocr])
 
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -43,6 +66,12 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
     })
     const cmdRow = (c: Command): Row => ({ key: 'cmd:' + c.id, group: c.group ?? 'Дії', label: c.label, hint: c.hint, icon: c.icon, keys: c.keys, run: c.run })
     if (!s) return [...recent.slice(0, 6).map((p) => fileRow(p, 'Нещодавні')), ...commands.map(cmdRow)]
+
+    // «>» на початку — лише дії: «> тема», «> модулі»
+    if (s.startsWith('>')) {
+      const cmd = s.slice(1).trim()
+      return commands.filter((c) => !cmd || c.label.toLowerCase().includes(cmd)).map(cmdRow)
+    }
 
     if (s.startsWith('#')) {
       const tag = s.slice(1)
@@ -62,6 +91,17 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
       .slice(0, 20)
     const named = new Set(byName)
     const byText = s.length < 2 ? [] : [...index].filter(([p, t]) => !named.has(p) && t.toLowerCase().includes(s)).slice(0, 20)
+    // назва схожа на набране, але не містить його підряд — теж показуємо (щоб «пнт» знаходило «План на тиждень»)
+    const fuzzyRows =
+      s.length < 2 || s.includes(' ') || byName.length >= 6
+        ? []
+        : files
+            .filter((p) => !named.has(p) && !stem(p).toLowerCase().includes(s))
+            .map((p) => [p, fuzzy(stem(p), s)] as const)
+            .filter(([, sc]) => sc > 0.12)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([p]) => fileRow(p, 'Схожі назви'))
     const folders: Row[] = dirs
       .filter((d) => d.split('/').pop()!.toLowerCase().includes(s))
       .slice(0, 6)
@@ -73,13 +113,15 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
     const out = [
       ...hit.filter(starts).map(cmdRow),
       ...byName.map((p) => fileRow(p)),
+      ...fuzzyRows,
       ...folders,
       ...byText.map(([p, t]) => fileRow(p, 'У тексті', plain(snippet(t, s, 90)))),
+      ...pics.map((h) => fileRow(h.path, 'На картинках і в PDF', h.snippet)),
       ...hit.filter((c) => !starts(c)).map(cmdRow),
     ]
     if (!files.some((p) => stem(p).toLowerCase() === s)) out.push({ key: 'new', group: 'Створити', label: `Нова нотатка «${q.trim()}»`, icon: <FilePlus size={17} />, run: () => onCreate(q.trim()) })
     return out
-  }, [q, files, dirs, index, recent, commands, onOpen, onCreate, onDir])
+  }, [q, files, dirs, index, recent, commands, onOpen, onCreate, onDir, pics])
 
   const pick = (r?: Row) => {
     if (!r) return
@@ -94,7 +136,7 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
         <input
           autoFocus
           enterKeyHint="go"
-          placeholder="Шукати в нотатках, #тег або дія…"
+          placeholder="Нотатка, #тег, «>» для дій…"
           value={q}
           onChange={(e) => (setQ(e.target.value), setSel(0))}
           onKeyDown={(e) => {

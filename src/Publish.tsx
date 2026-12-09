@@ -6,6 +6,8 @@ import { disablePush, enablePush, publishNote, pushEnabled, pushSupported, slugO
 import { splitFrontmatter, stem, stringifyFrontmatter } from './md'
 
 export const PUBLISHED_PROP = 'опубліковано'
+export const COVER_PROP = 'обкладинка'
+const COVERS = ['світанок', 'океан', 'ліс', 'ніч', 'папір', 'слива']
 
 /** Текст для сторінки: без службової властивості з адресою. */
 function pageText(text: string) {
@@ -23,17 +25,24 @@ type Props = {
   onSignIn(): void
   /** записати адресу у властивості нотатки ('' — прибрати) */
   onUrl(url: string): Promise<void>
+  /** записати обкладинку ('' — прибрати) */
+  onCover?(value: string): Promise<void>
   onClose(): void
 }
 
 export function PublishSheet(p: Props) {
   const [url, setUrl] = useState<string | null>(null)
+  const [cover, setCover] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    void p.read().then((t) => setUrl(splitFrontmatter(t).props.find((x) => x.key === PUBLISHED_PROP)?.value.trim() || ''))
+    void p.read().then((t) => {
+      const props = splitFrontmatter(t).props
+      setUrl(props.find((x) => x.key === PUBLISHED_PROP)?.value.trim() || '')
+      setCover(props.find((x) => x.key === COVER_PROP)?.value.trim() || '')
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.path])
 
@@ -98,6 +107,19 @@ export function PublishSheet(p: Props) {
               <p className="pub-warn">
                 <Lock size={15} /> Сейф зашифровано, але опублікована сторінка — ні: її текст збережеться на сервері відкритим.
               </p>
+            )}
+            {p.onCover && (
+              <>
+                <div className="create-label">Обкладинка сторінки</div>
+                <div className="chips">
+                  {COVERS.map((c) => (
+                    <button key={c} className={`chip ${cover === c ? 'on' : ''}`} onClick={() => void p.onCover!(cover === c ? '' : c).then(() => setCover(cover === c ? '' : c))}>
+                      {c}
+                    </button>
+                  ))}
+                </div>
+                <input className="input" placeholder="або адреса картинки https://…" defaultValue={/^https:/.test(cover) ? cover : ''} onBlur={(e) => { const v = e.target.value.trim(); if (v !== (/^https:/.test(cover) ? cover : '') && (!v || /^https:\/\//.test(v))) void p.onCover!(v).then(() => setCover(v)) }} />
+              </>
             )}
             <p className="hint small">Зміни в нотатці самі не потрапляють на сторінку — натисніть «Оновити сторінку». Посилання [[…]] працюють, якщо ті нотатки теж опубліковані; вкладені фото й малюнки поки не показуються.</p>
             {error && <p className="error">{error}</p>}

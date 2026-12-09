@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Надіслати в Бедрок",
+  "version": "1.0",
+  "description": "Виділений текст чи посилання сторінки одним дотиком потрапляє у «Вхідні» вашого Бедрока.",
+  "permissions": ["contextMenus", "activeTab"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Надіслати сторінку в Бедрок" },
+  "icons": { "128": "icon.png" }
+}

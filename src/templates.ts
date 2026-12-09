@@ -1,4 +1,5 @@
 // Вбудовані шаблони нотаток. {{title}} і {{date}} підставляються під час створення.
+// Поля: {{?Автор}} — людина впише при створенні; {{?Статус|читаю|прочитано}} — вибір із варіантів; {{??Нотатки}} — довгий текст.
 
 export type Template = { id: string; name: string; hint: string; body: string }
 
@@ -120,11 +121,81 @@ export const TEMPLATES: Template[] = [
 #щоденник
 `,
   },
+  {
+    id: 'book',
+    name: 'Книга',
+    hint: 'Автор, рік, статус, думки й цитати',
+    body: `---
+автор: {{?Автор}}
+рік: {{?Рік видання}}
+статус: {{?Статус|хочу прочитати|читаю|прочитано}}
+оцінка: 
+---
+
+# {{title}}
+
+## Про що
+
+{{??Коротко про книгу}}
+
+## Думки
+
+- 
+
+## Цитати
+
+> 
+
+#книга
+`,
+  },
+  {
+    id: 'lecture',
+    name: 'Конспект лекції',
+    hint: 'Лектор, тема, головне, питання',
+    body: `---
+лектор: {{?Лектор}}
+тема: {{?Тема}}
+дата: {{iso}}
+---
+
+# {{title}}
+
+## Головне
+
+- 
+
+## Деталі
+
+## Питання до лектора
+
+- [ ] 
+
+#лекція
+`,
+  },
 ]
 
-export function fill(t: Template, title: string) {
+export type Field = { label: string; options?: string[]; long?: boolean }
+const FIELD = /\{\{(\?\??)([^}|]+?)(?:\|([^}]*))?\}\}/g
+/** Поля шаблону, які треба заповнити при створенні (однакові назви — одне поле). */
+export function fieldsOf(t: Template): Field[] {
+  const seen = new Map<string, Field>()
+  for (const m of t.body.matchAll(FIELD)) {
+    const label = m[2].trim()
+    if (!seen.has(label)) seen.set(label, { label, long: m[1] === '??', options: m[3]?.split('|').map((x) => x.trim()).filter(Boolean) })
+  }
+  return [...seen.values()]
+}
+
+export function fill(t: Template, title: string, values: Record<string, string> = {}) {
   const date = new Date().toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' })
-  return t.body.replaceAll('{{title}}', title).replaceAll('{{date}}', date)
+  const iso = new Date().toISOString().slice(0, 10)
+  return t.body
+    .replace(FIELD, (_, _q: string, label: string) => values[label.trim()] ?? '')
+    .replaceAll('{{title}}', title)
+    .replaceAll('{{date}}', date)
+    .replaceAll('{{iso}}', iso)
 }
 
 // Стартові пласти (головні папки) — для швидкого початку.

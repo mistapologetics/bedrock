@@ -26,8 +26,6 @@ type Props = {
   onReady?(api: EditorApi | null): void
   /** Модуль «Біблійні посилання» увімкнено */
   bible?: boolean
-  /** Модуль «Виділення кольором» увімкнено: біля виділеного тексту з'являється палітра */
-  highlight?: boolean
   onCaretBible?(ref: Ref | null): void
   /** Спільний сейф «лише читання» */
   readOnly?: boolean
@@ -51,20 +49,39 @@ export const HL_COLORS = [
   { id: 'orange', name: 'Помаранчевий', css: '#FB923C66' },
   { id: 'purple', name: 'Фіолетовий', css: '#C084FC55' },
 ]
+/** Кольори самого тексту. Пишемо як <span style="color:…"> — Obsidian показує це так само. Середні тони, щоб читалися і на світлій, і на темній темі. */
+export const FG_COLORS = [
+  { id: 'red', name: 'Червоний', css: '#E5484D' },
+  { id: 'orange', name: 'Помаранчевий', css: '#F76B15' },
+  { id: 'green', name: 'Зелений', css: '#30A46C' },
+  { id: 'blue', name: 'Синій', css: '#3E8EF7' },
+  { id: 'purple', name: 'Фіолетовий', css: '#9B5DE5' },
+  { id: 'pink', name: 'Рожевий', css: '#D6409F' },
+  { id: 'gray', name: 'Сірий', css: '#8B8D98' },
+]
+type Paint = 'bg' | 'fg'
 const MARK_OPEN = /^<mark\b([^>]*)>$/i
+const SPAN_OPEN = /^<span\b([^>]*)>$/i
 const markColor = (attrs: string) => /background(?:-color)?\s*:\s*([^;"']+)/i.exec(attrs)?.[1].trim() ?? HL_COLORS[0].css
-/** Пари <mark …>…</mark> усередині одного блоку: позиції тегів у документі. */
+const textColor = (attrs: string) => /(?<![-\w])color\s*:\s*([^;"']+)/i.exec(attrs)?.[1].trim() ?? null
+/** Пари <mark …>…</mark> (фон) і <span style="color:…">…</span> (колір тексту) усередині одного блоку: позиції тегів у документі. */
 function markPairs(parent: PMNode, start: number) {
-  const out: { open: number; close: number; css: string }[] = []
-  const stack: { open: number; css: string }[] = []
+  const out: { open: number; close: number; css: string; kind: Paint }[] = []
+  const marks: { open: number; css: string }[] = []
+  const spans: { open: number; css: string | null }[] = []
   parent.forEach((child, offset) => {
     if (child.type.name !== 'html') return
     const v = String(child.attrs.value).trim()
-    const m = MARK_OPEN.exec(v)
-    if (m) stack.push({ open: start + offset, css: markColor(m[1]) })
+    const at = start + offset
+    let m: RegExpExecArray | null
+    if ((m = MARK_OPEN.exec(v))) marks.push({ open: at, css: markColor(m[1]) })
     else if (/^<\/mark>$/i.test(v)) {
-      const o = stack.pop()
-      if (o) out.push({ ...o, close: start + offset })
+      const o = marks.pop()
+      if (o) out.push({ ...o, close: at, kind: 'bg' })
+    } else if ((m = SPAN_OPEN.exec(v))) spans.push({ open: at, css: textColor(m[1]) })
+    else if (/^<\/span>$/i.test(v)) {
+      const o = spans.pop()
+      if (o?.css) out.push({ open: o.open, css: o.css, close: at, kind: 'fg' })
     }
   })
   return out
@@ -83,7 +100,7 @@ function highlights(doc: PMNode) {
   doc.descendants((node, pos) => {
     if (node.isTextblock) {
       for (const p of markPairs(node, pos + 1)) {
-        out.push(Decoration.inline(p.open + 1, p.close, { class: 'hl', style: hlStyle(p.css) }))
+        out.push(Decoration.inline(p.open + 1, p.close, p.kind === 'fg' ? { class: 'fg', style: `color:${p.css}` } : { class: 'hl', style: hlStyle(p.css) }))
         out.push(Decoration.node(p.open, p.open + 1, { class: 'hl-tag' }), Decoration.node(p.close, p.close + 1, { class: 'hl-tag' }))
       }
       return
@@ -211,18 +228,21 @@ function linkAtCaret(root: HTMLElement) {
   return null
 }
 
-export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, highlight = false, onCaretBible, readOnly = false, names = [], embed, collab: withCollab = false, live: room = null, glossary = NO_TERMS }: Props) {
+export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, onCaretBible, readOnly = false, names = [], embed, collab: withCollab = false, live: room = null, glossary = NO_TERMS }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const gloss = useMemo(() => compile(glossary), [glossary])
-  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, highlight, gloss })
-  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, highlight, gloss }
+  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, gloss })
+  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, gloss }
   const [ac, setAc] = useState<Ac | null>(null)
   const acRef = useRef<Ac | null>(null)
   acRef.current = ac
   const pick = useRef<(name: string) => void>(() => {})
   // модуль увімкнули чи роль змінилась — без перестворення редактора (щоб не загубити незбережене)
   const live = useRef<{ crepe: Crepe; ready: Promise<unknown> } | null>(null)
-  const paintRef = useRef<(css: string | null) => void>(() => {})
+  const paintRef = useRef<(kind: Paint, css: string | null) => void>(() => {})
+  const [tab, setTab] = useState<Paint>('bg')
+  const levelRef = useRef<(n: number) => void>(() => {})
+  const [hd, setHd] = useState<{ x: number; y: number; level: number } | null>(null)
   const [hl, setHl] = useState<{ x: number; y: number } | null>(null)
   useEffect(() => {
     const l = live.current
@@ -363,6 +383,28 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
           }),
       ),
     )
+    // Backspace на початку заголовка робить його звичайним рядком із «###» — як в Obsidian: решітки можна редагувати, а пробіл після них знову дає заголовок
+    crepe.editor.use(
+      $prose(
+        () =>
+          new Plugin({
+            key: new PluginKey('bedrock-heading-back'),
+            props: {
+              handleKeyDown(v, e) {
+                if (e.key !== 'Backspace' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false
+                const { selection } = v.state
+                const { $from } = selection
+                const para = v.state.schema.nodes.paragraph
+                if (!selection.empty || $from.parent.type.name !== 'heading' || $from.parentOffset !== 0 || !para) return false
+                const level = Number($from.parent.attrs.level) || 1
+                const tr = v.state.tr.setNodeMarkup($from.before(), para).insertText('#'.repeat(level) + ' ', $from.pos)
+                v.dispatch(tr.scrollIntoView())
+                return true
+              },
+            },
+          }),
+      ),
+    )
     if (withCollab) crepe.editor.use(collab)
     crepe.on((l) =>
       l.markdownUpdated((_, md, prev) => {
@@ -384,10 +426,16 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
       for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === 'list_item') return { pos: $from.before(d), node: $from.node(d) }
       return null
     }
+    const setLevel = (n: number) => run((ctx) => (n < 1 ? callCommand(turnIntoTextCommand.key)(ctx) : callCommand(wrapInHeadingCommand.key, Math.min(6, n))(ctx)))
+    levelRef.current = setLevel
     const api: EditorApi = {
       bold: () => run(callCommand(toggleStrongCommand.key)),
       italic: () => run(callCommand(toggleEmphasisCommand.key)),
-      heading: () => run((ctx) => (view().state.selection.$from.parent.type.name === 'heading' ? callCommand(turnIntoTextCommand.key)(ctx) : callCommand(wrapInHeadingCommand.key, 2)(ctx))),
+      // кожен дотик: звичайний → H1 → H2 → H3 → звичайний
+      heading: () => {
+        const p = view().state.selection.$from.parent
+        setLevel(p.type.name === 'heading' ? (Number(p.attrs.level) >= 3 ? 0 : Number(p.attrs.level) + 1) : 1)
+      },
       bullet: () => run(callCommand(wrapInBulletListCommand.key)),
       quote: () => run(callCommand(wrapInBlockquoteCommand.key)),
       task: (ensure = false) =>
@@ -492,21 +540,22 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
       }
     }
     const hover = (e: MouseEvent) => root.classList.toggle('link-hover', (e.ctrlKey || e.metaKey) && !!linkAt(e.clientX, e.clientY))
-    // Виділення кольором: обгортаємо виділене в <mark style="background:…">…</mark>; той самий колір знімає, інший — міняє
-    const paint = (css: string | null) => {
+    // Колір: обгортаємо виділене в <mark style="background:…"> (фон) або <span style="color:…"> (текст); той самий колір знімає, інший — міняє
+    const paint = (kind: Paint, css: string | null) => {
       const v = view()
       const { from, to, $from } = v.state.selection
       if (from === to || !$from.sameParent(v.state.selection.$to) || !$from.parent.isTextblock) return
       const html = v.state.schema.nodes.html
       if (!html) return
       const mark = (value: string) => html.create({ value })
-      const around = markPairs($from.parent, $from.start()).find((p) => p.open < from && p.close >= to)
+      const [open, close] = kind === 'bg' ? [(c: string) => `<mark style="background:${c}">`, '</mark>'] : [(c: string) => `<span style="color:${c}">`, '</span>']
+      const around = markPairs($from.parent, $from.start()).find((p) => p.kind === kind && p.open < from && p.close >= to)
       let tr = v.state.tr
       if (around) {
-        if (css && around.css !== css) tr = tr.setNodeMarkup(around.open, undefined, { value: `<mark style="background:${css}">` })
+        if (css && around.css !== css) tr = tr.setNodeMarkup(around.open, undefined, { value: open(css) })
         else tr = tr.delete(around.close, around.close + 1).delete(around.open, around.open + 1)
       } else if (css) {
-        tr = tr.insert(to, mark('</mark>')).insert(from, mark(`<mark style="background:${css}">`))
+        tr = tr.insert(to, mark(close)).insert(from, mark(open(css)))
       }
       v.dispatch(tr)
       v.focus()
@@ -517,9 +566,14 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     const onSel = () => {
       try {
         const { from, to, $from, $to } = view().state.selection
-        const ok = cb.current.highlight && !cb.current.readOnly && from !== to && $from.sameParent($to) && $from.parent.isTextblock
+        const ok = !cb.current.readOnly && from !== to && $from.sameParent($to) && $from.parent.isTextblock
         const c = ok ? view().coordsAtPos(to) : null
         setHl(c ? { x: c.left, y: c.bottom } : null)
+        // курсор у заголовку — поруч маленька панель «H3 − +», щоб міняти рівень без решіток
+        const par = $from.parent
+        const dom = par.type.name === 'heading' && !ok && !cb.current.readOnly ? (view().nodeDOM($from.before()) as HTMLElement | null) : null
+        const r = dom?.getBoundingClientRect?.()
+        setHd(r ? { x: r.right, y: r.top, level: Number(par.attrs.level) || 1 } : null)
       } catch {
         setHl(null)
       }
@@ -588,12 +642,38 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     <>
       <div className="editor" ref={ref} />
       {hl && (
-        <div className="hl-pal" style={{ left: Math.max(8, Math.min(hl.x - 20, innerWidth - 232)), top: hl.y + 8 }} role="toolbar" aria-label="Виділити кольором" onMouseDown={(e) => e.preventDefault()}>
-          {HL_COLORS.map((c) => (
-            <button key={c.id} title={c.name} aria-label={c.name} style={{ background: c.css }} onClick={() => paintRef.current(c.css)} />
-          ))}
-          <button className="none" title="Зняти виділення" aria-label="Зняти виділення" onClick={() => paintRef.current(null)}>
-            ×
+        <div className="hl-pal" style={{ left: Math.max(8, Math.min(hl.x - 20, innerWidth - 272)), top: hl.y + 8 }} role="toolbar" aria-label="Колір тексту" onMouseDown={(e) => e.preventDefault()}>
+          <div className="hl-tabs" role="tablist">
+            <button role="tab" aria-selected={tab === 'bg'} className={tab === 'bg' ? 'on' : ''} onClick={() => setTab('bg')}>
+              Фон
+            </button>
+            <button role="tab" aria-selected={tab === 'fg'} className={tab === 'fg' ? 'on' : ''} onClick={() => setTab('fg')}>
+              Текст
+            </button>
+          </div>
+          <div className="hl-dots">
+            {(tab === 'bg' ? HL_COLORS : FG_COLORS).map((c) => (
+              <button key={c.id} title={c.name} aria-label={c.name} className={tab === 'fg' ? 'fg-dot' : ''} style={tab === 'fg' ? { color: c.css } : { background: c.css }} onClick={() => paintRef.current(tab, c.css)}>
+                {tab === 'fg' ? 'А' : ''}
+              </button>
+            ))}
+            <button className="none" title="Зняти колір" aria-label="Зняти колір" onClick={() => paintRef.current(tab, null)}>
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+      {hd && (
+        <div className="hd-pal" style={{ left: Math.max(8, Math.min(hd.x - 112, innerWidth - 120)), top: Math.max(8, hd.y - 32) }} role="toolbar" aria-label="Рівень заголовка" onMouseDown={(e) => e.preventDefault()}>
+          <button aria-label="Більший заголовок" disabled={hd.level <= 1} onClick={() => levelRef.current(hd.level - 1)}>
+            −
+          </button>
+          <b>H{hd.level}</b>
+          <button aria-label="Менший заголовок" disabled={hd.level >= 6} onClick={() => levelRef.current(hd.level + 1)}>
+            +
+          </button>
+          <button className="txt" aria-label="Звичайний текст" title="Звичайний текст" onClick={() => levelRef.current(0)}>
+            Аа
           </button>
         </div>
       )}

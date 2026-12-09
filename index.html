@@ -21,6 +21,8 @@
         var p = localStorage.getItem('bedrock.themePref') || 'system'
         var d = p === 'dark' || (p === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
         document.documentElement.dataset.theme = d ? 'dark' : 'light'
+        var k = localStorage.getItem('bedrock.skin')
+        if (k) document.documentElement.dataset.skin = k
       })()
     </script>
     <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml" />

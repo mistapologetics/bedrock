@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { FileText, LayoutDashboard, Layers, PenTool } from 'lucide-react'
-import { TEMPLATES, type Template } from './templates'
+import { fieldsOf, TEMPLATES, type Template } from './templates'
 import { mineralOf, mineralStyle } from './strata'
 import { badName, Sheet } from './ui'
 
@@ -11,7 +11,7 @@ type Props = {
   dir: string
   kind?: Kind
   template?: Template
-  onCreate(kind: Kind, dir: string, name: string, t: Template): void
+  onCreate(kind: Kind, dir: string, name: string, t: Template, values?: Record<string, string>): void
   onClose(): void
 }
 
@@ -28,6 +28,8 @@ export function CreateSheet(p: Props) {
   const [dir, setDir] = useState(p.dir)
   const [name, setName] = useState('')
   const [tpl, setTpl] = useState(p.template ?? TEMPLATES[0])
+  const [values, setValues] = useState<Record<string, string>>({})
+  const fields = fieldsOf(tpl)
   const ok = !badName(name)
   // куди: корінь, усі пласти і вибрана папка (якщо глибше)
   const places = ['', ...p.dirs.filter((d) => !d.includes('/'))]
@@ -36,7 +38,7 @@ export function CreateSheet(p: Props) {
 
   return (
     <Sheet onClose={p.onClose} title="Створити" wide>
-      <form className="sheet-body create" onSubmit={(e) => (e.preventDefault(), ok && (p.onCreate(kind, dir, name.trim(), tpl), p.onClose()))}>
+      <form className="sheet-body create" onSubmit={(e) => (e.preventDefault(), ok && (p.onCreate(kind, dir, name.trim(), tpl, values), p.onClose()))}>
         <div className="seg">
           {KINDS.map((k) => (
             <button type="button" key={k.id} className={kind === k.id ? 'on' : ''} onClick={() => setKind(k.id)}>
@@ -64,6 +66,29 @@ export function CreateSheet(p: Props) {
                 </button>
               ))}
             </div>
+            {kind === 'note' && fields.length > 0 && (
+              <>
+                <div className="create-label">Заповніть (можна пропустити)</div>
+                <div className="tpl-fields">
+                  {fields.map((f) =>
+                    f.options?.length ? (
+                      <div key={f.label} className="chips">
+                        <span className="faint small">{f.label}:</span>
+                        {f.options.map((o) => (
+                          <button type="button" key={o} className={`chip ${values[f.label] === o ? 'on' : ''}`} onClick={() => setValues({ ...values, [f.label]: values[f.label] === o ? '' : o })}>
+                            {o}
+                          </button>
+                        ))}
+                      </div>
+                    ) : f.long ? (
+                      <textarea key={f.label} className="field" rows={3} placeholder={f.label} value={values[f.label] ?? ''} onChange={(e) => setValues({ ...values, [f.label]: e.target.value })} />
+                    ) : (
+                      <input key={f.label} className="field" placeholder={f.label} value={values[f.label] ?? ''} onChange={(e) => setValues({ ...values, [f.label]: e.target.value })} />
+                    ),
+                  )}
+                </div>
+              </>
+            )}
           </>
         )}
         <button className="btn primary big wide" disabled={!ok}>

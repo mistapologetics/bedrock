@@ -2,7 +2,8 @@
 //  - налаштування (кольори пластів, закріплені нотатки) — файл .bedrock/settings.json, синхронізується;
 //  - кошик — видалене лежить у .bedrock/trash 30 днів (лише на цьому пристрої);
 //  - історія версій нотаток — у сховищі браузера (лише на цьому пристрої).
-import { createStore, del, get, set } from 'idb-keyval'
+import { createStore, del, entries, get, set } from 'idb-keyval'
+import { dayKey } from './tasks'
 import { baseName, dirName, join, type Vault } from './vault'
 import type { Mineral } from './strata'
 
@@ -155,6 +156,30 @@ export async function snapshot(vault: string, path: string, text: string, force 
   if (!force && last && Date.now() - last.t < EVERY_MS) return
   list.push({ t: Date.now(), text })
   await set(key, list.slice(-KEEP), history)
+}
+
+const countWords = (t: string) => (t.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length
+/** Скільки слів дописано за кожен день (за історією версій нотаток цього сейфу + нинішній стан). */
+export async function writingByDay(vault: string, now: Map<string, string>) {
+  const out = new Map<string, number>()
+  const day = (t: number) => dayKey(new Date(t))
+  const prefix = vault + '\u0000'
+  for (const [k, v] of await entries<string, Version[]>(history)) {
+    if (typeof k !== 'string' || !k.startsWith(prefix)) continue
+    const path = k.slice(prefix.length)
+    const list = v.slice().sort((a, b) => a.t - b.t)
+    for (let i = 1; i < list.length; i++) {
+      const d = countWords(list[i].text) - countWords(list[i - 1].text)
+      if (d > 0) out.set(day(list[i].t), (out.get(day(list[i].t)) ?? 0) + d)
+    }
+    const last = list[list.length - 1]
+    const cur = now.get(path)
+    if (last && cur !== undefined) {
+      const d = countWords(cur) - countWords(last.text)
+      if (d > 0) out.set(day(Date.now()), (out.get(day(Date.now())) ?? 0) + d)
+    }
+  }
+  return out
 }
 
 /** Нотатку перейменували чи перемістили — історія йде за нею. */

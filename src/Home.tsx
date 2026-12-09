@@ -139,7 +139,13 @@ export function Home(p: Props) {
         <h2>Пласти</h2>
         <div className="cores">
           {layers.map((l) => {
-            const inside = deep(l)
+            // три останні відкриті нотатки пласта; якщо в ньому ще нічого не відкривали — просто перші
+            const notes = deep(l).filter((f) => /\.(md|excalidraw|canvas)$/i.test(f))
+            const at = (f: string) => {
+              const i = p.recent.indexOf(f)
+              return i < 0 ? Infinity : i
+            }
+            const inside = [...notes].sort((x, y) => at(x) - at(y))
             return (
               <div key={l.path} className="core" style={mineralStyle(mineralOf(l.path + '/'))}>
                 <button className="core-main" onClick={() => p.onLayer(l.path)}>

@@ -16,6 +16,7 @@ const precache = (f: string) => {
   if (/^[a-z]{2,3}-[A-Z]{2,4}-[A-Z0-9]{8}-/.test(name) && !name.startsWith('uk-UA-')) return false // мови Excalidraw, крім української
   if (/^KaTeX_.*\.(woff|ttf)$/.test(name)) return false // формули: достатньо woff2
   if (/-(greek|greek-ext|vietnamese)-wght/.test(name)) return false // непотрібні алфавіти шрифтів
+  if (/^(inter|pt-sans)-/.test(name)) return false // додаткові шрифти нотаток: кешуються, коли людина їх вибере
   if (f.startsWith('dict/')) return false // лексикон Стронга (2 МБ) — лише тим, хто відкрив словник; далі він живе в IndexedDB
   return true
 }
@@ -102,8 +103,29 @@ self.addEventListener('notificationclick', (e) => {
 
 const timeout = (ms) => new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))
 
+// «Поділитися» з телефону: Бедрок у списку програм. Дані (текст, посилання, файли) кладемо в кеш і відкриваємо застосунок —
+// він сам перенесе їх у «Вхідні».
 self.addEventListener('fetch', (e) => {
   const req = e.request
+  if (req.method === 'POST' && new URL(req.url).pathname === '/share-target') {
+    e.respondWith(
+      (async () => {
+        try {
+          const fd = await req.formData()
+          const cache = await caches.open('share-inbox')
+          for (const k of await cache.keys()) await cache.delete(k)
+          const files = fd.getAll('files').filter((f) => f && f.name)
+          const meta = { title: String(fd.get('title') || ''), text: String(fd.get('text') || ''), url: String(fd.get('url') || ''), n: files.length }
+          await cache.put('/share-meta', new Response(JSON.stringify(meta)))
+          for (let i = 0; i < files.length; i++) {
+            await cache.put('/share-file/' + i, new Response(files[i], { headers: { 'content-type': files[i].type || 'application/octet-stream', 'x-name': encodeURIComponent(files[i].name) } }))
+          }
+        } catch (_) {}
+        return Response.redirect('/?share=1', 303)
+      })(),
+    )
+    return
+  }
   if (req.method !== 'GET') return
   const url = new URL(req.url)
   if (url.origin !== location.origin) return
