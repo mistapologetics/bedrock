@@ -6168,28 +6168,6 @@ b.center {
     height: 24px;
   }
 }
-.fold-count {
-  margin-left: 8px;
-  padding: 1px 9px;
-  border-radius: 99px;
-  font: 600 12px/1.6 var(--font-ui, inherit);
-  letter-spacing: 0;
-  color: var(--m);
-  background: var(--m-soft);
-  vertical-align: middle;
-  cursor: pointer;
-  user-select: none;
-}
-.editor .milkdown .ProseMirror blockquote.fold-closed > :not(:first-child) {
-  display: none;
-}
-.editor .milkdown .ProseMirror blockquote.fold-closed > p:first-of-type {
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  opacity: 0.8;
-}
 /* зображення (блок Crepe) */
 .fold-img-bar {
   position: relative;
@@ -6199,14 +6177,10 @@ b.center {
 .fold-img-bar .fold-btn.img {
   position: absolute;
   z-index: 3;
-  top: 8px;
-  left: 8px;
+  top: 6px;
+  left: -28px;
   width: 26px;
   height: 26px;
-  border-radius: 50%;
-  color: var(--text);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  box-shadow: 0 1px 6px #0003;
   opacity: 0;
 }
 .fold-img-bar.closed .fold-btn.img {
@@ -6217,7 +6191,16 @@ b.center {
 }
 .editor .milkdown .ProseMirror:hover .fold-img-bar .fold-btn.img,
 .fold-img-bar .fold-btn.img:focus-visible {
+  opacity: 0.85;
+}
+.fold-img-bar .fold-btn.img:hover {
   opacity: 1;
+}
+@media (max-width: 720px) {
+  .fold-img-bar .fold-btn.img {
+    left: -20px;
+    width: 22px;
+  }
 }
 @media (pointer: coarse) {
   .fold-img-bar .fold-btn.img {
@@ -6264,8 +6247,8 @@ b.center {
   align-items: center;
   gap: 6px;
   max-width: calc(100% - 20px);
-  min-height: 26px;
-  padding: 0 8px;
+  min-height: 34px;
+  padding: 0 12px 0 10px;
   border-radius: 99px;
   font: 600 12.5px/1 var(--font-ui, inherit);
   color: var(--text);
@@ -6306,37 +6289,114 @@ b.center {
 .editor .embed.drawing-embed.folded::after {
   display: none;
 }
-.embed-grip {
+.editor .embed {
+  position: relative;
+}
+
+/* друга, велика кнопка згортання зліва від ![[…]] */
+.embed-side {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 22px;
-  height: 22px;
+  left: -34px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: transform 0.15s, color 0.15s, background 0.15s;
+}
+.embed-side:hover {
+  color: var(--m);
+  background: var(--m-soft);
+}
+.editor .embed.folded .embed-side {
+  transform: rotate(-90deg);
+  color: var(--m);
+}
+@media (max-width: 720px) {
+  .embed-side {
+    left: -21px;
+    width: 22px;
+  }
+}
+/* ручки розміру: правий край, низ, кутик */
+.rz {
+  position: absolute;
+  z-index: 4;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--surface) 86%, transparent);
-  box-shadow: 0 1px 6px #0003;
-  cursor: nwse-resize;
-  touch-action: none;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow: 0 0 0 1.5px var(--m), 0 1px 6px #0003;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity 0.12s;
+  touch-action: none;
 }
-.embed-grip::before {
-  content: '';
-  position: absolute;
-  inset: 6px 5px 5px 6px;
-  border-right: 2px solid var(--muted);
-  border-bottom: 2px solid var(--muted);
+.rz-e {
+  right: -5px;
+  top: 50%;
+  width: 10px;
+  height: 44px;
+  margin-top: -22px;
+  cursor: ew-resize;
 }
-.editor .embed:hover .embed-grip,
-.embed-grip:active {
+.rz-s {
+  bottom: -5px;
+  left: 50%;
+  width: 44px;
+  height: 10px;
+  margin-left: -22px;
+  cursor: ns-resize;
+}
+.rz-se {
+  right: -6px;
+  bottom: -6px;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+}
+.editor .embed-pic:hover .rz,
+.fold-img-bar:has(+ .milkdown-image-block:hover) .rz,
+.rz-box:hover .rz,
+.rz:active {
   opacity: 1;
 }
 @media (pointer: coarse) {
-  .embed-grip {
+  .rz {
     opacity: 0.85;
   }
+  .rz-e {
+    width: 16px;
+  }
+  .rz-s {
+    height: 16px;
+  }
+  .rz-se {
+    width: 26px;
+    height: 26px;
+  }
 }
-
-.editor .embed {
-  position: relative;
+.rz-box {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+}
+.rz-box .rz {
+  pointer-events: auto;
+}
+.milkdown-image-block .image-wrapper .image-resize-handle {
+  display: none;
+}
+/* розмір задано за допомогою ручок: «підпис|300x200» */
+.milkdown-image-block.sized .image-wrapper img {
+  width: min(var(--iw), 100%) !important;
+  height: auto !important;
+  aspect-ratio: var(--ar);
+  max-height: none !important;
+  object-fit: fill;
+}
+/* значки «+» і «⠿» біля блока слідують за курсором без затримки */
+.milkdown .milkdown-block-handle {
+  transition: opacity 0.1s !important;
 }

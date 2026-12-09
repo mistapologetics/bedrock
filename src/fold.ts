@@ -29,6 +29,106 @@ function hiddenRange(doc: PMNode, pos: number, node: PMNode): { from: number; to
   return null
 }
 
+/** Розмір зображення в alt: «підпис|300x200» (так пише й Obsidian). */
+export const SIZE_RE = /\|\s*(\d{2,4})\s*x\s*(\d{2,4})\s*$/
+export const parseSize = (alt: string) => {
+  const m = SIZE_RE.exec(alt)
+  return m ? { w: Number(m[1]), h: Number(m[2]) } : null
+}
+
+type Mode = 'e' | 's' | 'se'
+/** Тягнемо за край чи кутик: вільно по обох осях, із Shift — зберігаючи пропорції. */
+export function startResize(e: PointerEvent, mode: Mode, img: HTMLElement, maxW: number, onDone: (w: number, h: number) => void) {
+  e.preventDefault()
+  e.stopPropagation()
+  const handle = e.currentTarget as HTMLElement
+  const r = img.getBoundingClientRect()
+  const w0 = r.width
+  const h0 = r.height
+  const x0 = e.clientX
+  const y0 = e.clientY
+  let w = w0
+  let h = h0
+  handle.setPointerCapture(e.pointerId)
+  const move = (ev: PointerEvent) => {
+    let nw = mode === 's' ? w0 : w0 + ev.clientX - x0
+    let nh = mode === 'e' ? h0 : h0 + ev.clientY - y0
+    if (ev.shiftKey) {
+      const k = mode === 'e' ? nw / w0 : mode === 's' ? nh / h0 : Math.max(nw / w0, nh / h0)
+      nw = w0 * k
+      nh = h0 * k
+    }
+    const kmax = nw > maxW ? maxW / nw : 1
+    nw = Math.max(60, nw * kmax)
+    nh = Math.max(40, nh * (ev.shiftKey ? kmax : 1))
+    w = Math.round(nw)
+    h = Math.round(nh)
+    img.style.setProperty('width', w + 'px', 'important')
+    img.style.setProperty('height', h + 'px', 'important')
+    img.style.setProperty('aspect-ratio', 'auto', 'important')
+    img.style.setProperty('max-height', 'none', 'important')
+    img.style.setProperty('object-fit', 'fill', 'important')
+  }
+  const up = () => {
+    handle.removeEventListener('pointermove', move)
+    handle.removeEventListener('pointerup', up)
+    handle.removeEventListener('pointercancel', up)
+    if (Math.abs(w - w0) > 3 || Math.abs(h - h0) > 3) onDone(w, h)
+  }
+  handle.addEventListener('pointermove', move)
+  handle.addEventListener('pointerup', up)
+  handle.addEventListener('pointercancel', up)
+}
+
+/** Три ручки (правий край, низ, кутик) — для вставки в блок із картинкою. */
+export function resizeHandles(img: () => HTMLElement | null, maxW: () => number, onDone: (w: number, h: number) => void) {
+  const out: HTMLElement[] = []
+  for (const [mode, title] of [['e', 'Ширина'], ['s', 'Висота'], ['se', 'Розмір (з Shift — зберігаючи пропорції)']] as const) {
+    const h = document.createElement('span')
+    h.className = `rz rz-${mode}`
+    h.title = title
+    h.onmousedown = (e) => (e.preventDefault(), e.stopPropagation())
+    h.onpointerdown = (e) => {
+      const el = img()
+      if (el) startResize(e, mode, el, maxW(), onDone)
+    }
+    out.push(h)
+  }
+  return out
+}
+
+/** Накладка з ручками поверх зображення-блока Crepe: стоїть у нульовій смузі перед ним і слідкує за розміром картинки. */
+function imageOverlay(bar: HTMLElement, view: EditorView, getPos: () => number | undefined) {
+  const box = document.createElement('div')
+  box.className = 'rz-box'
+  const img = () => bar.nextElementSibling?.querySelector('img') as HTMLImageElement | null
+  const place = () => {
+    const el = img()
+    if (!el) return
+    const a = bar.getBoundingClientRect()
+    const b = el.getBoundingClientRect()
+    box.style.cssText = `left:${b.left - a.left}px;top:${b.top - a.top}px;width:${b.width}px;height:${b.height}px`
+  }
+  for (const h of resizeHandles(img, () => view.dom.clientWidth - 40, (w, hgt) => {
+    const at = getPos()
+    const node = at == null ? null : view.state.doc.nodeAt(at)
+    if (at == null || !node || node.type.name !== 'image-block') return
+    const base = String(node.attrs.alt ?? '').replace(SIZE_RE, '')
+    view.dispatch(view.state.tr.setNodeMarkup(at, undefined, { ...node.attrs, alt: `${base}|${w}x${hgt}` }))
+  })) box.append(h)
+  // розміри картинки міняються (завантаження, вікно, зміна розміру) — підлаштовуємось
+  queueMicrotask(() => {
+    const el = img()
+    if (!el) return
+    place()
+    const ro = new ResizeObserver(place)
+    ro.observe(el)
+    ro.observe(bar)
+    el.addEventListener('load', place)
+  })
+  return box
+}
+
 const chevron = (closed: boolean, title: string, cls: string, onToggle: () => void) => {
   const b = document.createElement('button')
   b.type = 'button'
@@ -111,6 +211,7 @@ export function foldPlugin(label: (name: string) => string = () => 'Зображ
                   bar.className = `fold-img-bar ${isClosed ? 'closed' : ''}`
                   bar.contentEditable = 'false'
                   bar.append(chevron(isClosed, title, 'img', () => toggle(view, getPos, false)))
+                  if (!isClosed) bar.append(imageOverlay(bar, view, getPos))
                   if (isClosed) {
                     const t = document.createElement('span')
                     t.className = 'fold-img-name'
@@ -125,6 +226,10 @@ export function foldPlugin(label: (name: string) => string = () => 'Зображ
               ),
             )
             if (isClosed) out.push(Decoration.node(pos, pos + node.nodeSize, { class: 'fold-hidden' }))
+            else {
+              const sz = parseSize(String(node.attrs.alt ?? ''))
+              if (sz) out.push(Decoration.node(pos, pos + node.nodeSize, { class: 'sized', style: `--iw:${sz.w}px;--ar:${sz.w}/${sz.h}` }))
+            }
             return
           }
           const r = hiddenRange(doc, pos, node)
@@ -140,23 +245,6 @@ export function foldPlugin(label: (name: string) => string = () => 'Зображ
             if (isClosed && r) {
               out.push(Decoration.node(pos, pos + node.nodeSize, { class: 'fold-closed' }))
               hide(r.from, r.to)
-              out.push(
-                Decoration.widget(
-                  pos + node.nodeSize - 1,
-                  (view, getPos) => {
-                    const s = document.createElement('button')
-                    s.type = 'button'
-                    s.className = 'fold-count'
-                    s.contentEditable = 'false'
-                    s.textContent = `${r.count} ${r.count === 1 ? 'блок' : r.count < 5 ? 'блоки' : 'блоків'}`
-                    s.title = 'Розгорнути'
-                    s.onmousedown = (e) => (e.preventDefault(), e.stopPropagation())
-                    s.onclick = (e) => (e.preventDefault(), toggle(view, getPos, true))
-                    return s
-                  },
-                  { side: 1, key: `fold-n:${r.count}`, ignoreSelection: true },
-                ),
-              )
             }
             return
           }

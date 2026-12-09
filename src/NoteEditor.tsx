@@ -14,7 +14,7 @@ import '@milkdown/crepe/theme/frame.css'
 import { isDrawing, linkTarget, unescapeWiki } from './md'
 import { findRefs, type Ref } from './bible'
 import { compile, glossaryTips, type Matcher, type Term } from './glossary'
-import { foldPlugin } from './fold'
+import { foldPlugin, resizeHandles } from './fold'
 
 type Props = {
   initial: string
@@ -335,7 +335,7 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     const shown = new Map<string, Embed | null | Promise<Embed | null>>()
     const vers = new Map<string, number>()
     const foldedEmbeds = new Set<string>()
-    const widget = (name: string, raw: string, width: number | null) => (view: EditorView, getPos: () => number | undefined) => {
+    const widget = (name: string, raw: string, size: { w: number; h: number | null } | null) => (view: EditorView, getPos: () => number | undefined) => {
       const box = document.createElement('span')
       box.className = 'embed'
       box.contentEditable = 'false'
@@ -365,68 +365,58 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
           const img = document.createElement('img')
           img.src = r.url
           img.alt = name
-          if (width) img.style.width = width + 'px'
+          if (size) {
+            img.style.width = size.w + 'px'
+            if (size.h) {
+              img.style.aspectRatio = `${size.w}/${size.h}`
+              img.style.objectFit = 'fill'
+            }
+          }
           const holder = document.createElement('span')
           holder.className = 'embed-pic'
           holder.append(img)
-          // ширину змінюємо тягнучи кутик: пишеться як ![[фото.png|300]] — Obsidian розуміє те саме
-          const grip = document.createElement('span')
-          grip.className = 'embed-grip'
-          grip.title = 'Потягніть, щоб змінити розмір'
-          grip.onmousedown = (e) => e.stopPropagation()
-          grip.onpointerdown = (e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            const x0 = e.clientX
-            const w0 = img.getBoundingClientRect().width
-            const max = (box.parentElement?.clientWidth ?? 900) || 900
-            let w = Math.round(w0)
-            grip.setPointerCapture(e.pointerId)
-            const move = (ev: PointerEvent) => {
-              w = Math.max(60, Math.min(max, Math.round(w0 + ev.clientX - x0)))
-              img.style.width = w + 'px'
-            }
-            const up = () => {
-              grip.removeEventListener('pointermove', move)
-              grip.removeEventListener('pointerup', up)
-              grip.removeEventListener('pointercancel', up)
-              const end = getPos()
-              if (end == null || Math.abs(w - w0) < 4) return
-              const text = view.state.doc.textBetween(Math.max(0, end - raw.length - 6), end, '\n', '\n')
-              const at = text.lastIndexOf('![[' + raw + ']]')
-              if (at < 0) return
-              const from = Math.max(0, end - raw.length - 6) + at
-              const base = raw.split('|').filter((p, i) => i === 0 || !/^\d+$/.test(p.trim())).join('|')
-              view.dispatch(view.state.tr.insertText(`![[${base}|${w}]]`, from, from + raw.length + 5))
-            }
-            grip.addEventListener('pointermove', move)
-            grip.addEventListener('pointerup', up)
-            grip.addEventListener('pointercancel', up)
-          }
-          holder.append(grip)
+          // розмір міняємо за край чи кутик (Shift — зберігаючи пропорції): пишеться як ![[фото.png|300x200]] — Obsidian розуміє те саме
+          for (const h of resizeHandles(() => img, () => (box.parentElement?.clientWidth ?? 900) || 900, (w, hgt) => {
+            const end = getPos()
+            if (end == null) return
+            const from = end - (raw.length + 5)
+            if (from < 0 || view.state.doc.textBetween(from, end) !== '![[' + raw + ']]') return
+            const base = raw.split('|').filter((p, i) => i === 0 || !/^\d+(?:\s*x\s*\d+)?$/.test(p.trim())).join('|')
+            view.dispatch(view.state.tr.insertText(`![[${base}|${w}x${hgt}]]`, from, end))
+          })) holder.append(h)
           box.append(holder)
           // згортання: схему чи фото можна сховати в один рядок
           const fold = document.createElement('button')
           fold.type = 'button'
           fold.className = 'embed-fold'
+          // друга, більша кнопка — зліва від блока (як стрілки заголовків), щоб легко влучати
+          const side = document.createElement('button')
+          side.type = 'button'
+          side.className = 'embed-side'
           const sync = () => {
             const f = foldedEmbeds.has(name)
             box.classList.toggle('folded', f)
-            fold.title = f ? 'Показати' : 'Згорнути'
-            fold.setAttribute('aria-label', fold.title)
-            fold.setAttribute('aria-expanded', String(!f))
+            for (const b of [fold, side]) {
+              b.title = f ? 'Показати' : 'Згорнути'
+              b.setAttribute('aria-label', b.title)
+              b.setAttribute('aria-expanded', String(!f))
+            }
           }
-          fold.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg><span></span>'
+          const chev = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'
+          fold.innerHTML = chev + '<span></span>'
+          side.innerHTML = chev
           ;(fold.lastElementChild as HTMLElement).textContent = drawing ? 'Схема · ' + name.replace(/\.excalidraw(\.md)?$/i, '') : name
-          fold.onmousedown = (e) => (e.preventDefault(), e.stopPropagation())
-          fold.onclick = (e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            if (foldedEmbeds.has(name)) foldedEmbeds.delete(name)
-            else foldedEmbeds.add(name)
-            sync()
+          for (const b of [fold, side]) {
+            b.onmousedown = (e) => (e.preventDefault(), e.stopPropagation())
+            b.onclick = (e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (foldedEmbeds.has(name)) foldedEmbeds.delete(name)
+              else foldedEmbeds.add(name)
+              sync()
+            }
           }
-          box.prepend(fold)
+          box.prepend(side, fold)
           sync()
         } else {
           const b = document.createElement('b')
@@ -453,10 +443,10 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
         if (!node.isText || !node.text?.includes('![[')) return
         for (const m of node.text.matchAll(EMBED)) {
           const name = linkTarget(m[1])
-          const wm = /\|\s*(\d{2,4})\s*$/.exec(m[1])
-          const width = wm ? Number(wm[1]) : null
+          const wm = /\|\s*(\d{2,4})(?:\s*x\s*(\d{2,4}))?\s*$/.exec(m[1])
+          const size = wm ? { w: Number(wm[1]), h: wm[2] ? Number(wm[2]) : null } : null
           if (isDrawing(name)) out.push(Decoration.inline(pos + m.index!, pos + m.index! + m[0].length, { class: 'embed-src' }))
-          out.push(Decoration.widget(pos + m.index! + m[0].length, widget(name, m[1], width), { key: 'embed:' + name + ':' + (vers.get(name) ?? 0) + ':' + (width ?? ''), side: 1 }))
+          out.push(Decoration.widget(pos + m.index! + m[0].length, widget(name, m[1], size), { key: 'embed:' + name + ':' + (vers.get(name) ?? 0) + ':' + (size ? size.w + 'x' + (size.h ?? '') : ''), side: 1 }))
         }
       })
       return DecorationSet.create(doc, out)
@@ -782,11 +772,11 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
       )}
       {hd && (
         <div className="hd-pal" style={{ left: Math.max(8, Math.min(hd.x - 112, innerWidth - 120)), top: Math.max(8, hd.y - 32) }} role="toolbar" aria-label="Рівень заголовка" onMouseDown={(e) => e.preventDefault()}>
-          <button aria-label="Більший заголовок" disabled={hd.level <= 1} onClick={() => levelRef.current(hd.level - 1)}>
+          <button aria-label="Менший заголовок" disabled={hd.level >= 6} onClick={() => levelRef.current(hd.level + 1)}>
             −
           </button>
           <b>H{hd.level}</b>
-          <button aria-label="Менший заголовок" disabled={hd.level >= 6} onClick={() => levelRef.current(hd.level + 1)}>
+          <button aria-label="Більший заголовок" disabled={hd.level <= 1} onClick={() => levelRef.current(hd.level - 1)}>
             +
           </button>
           <button className="txt" aria-label="Звичайний текст" title="Звичайний текст" onClick={() => levelRef.current(0)}>
