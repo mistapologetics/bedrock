@@ -6239,11 +6239,11 @@ b.center {
   max-width: 100%;
 }
 .embed-fold {
+  display: none;
   position: absolute;
   z-index: 3;
   top: 10px;
   left: 10px;
-  display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: calc(100% - 20px);
@@ -6275,6 +6275,7 @@ b.center {
 .editor .embed.folded .embed-fold {
   position: static;
   display: flex;
+  min-height: 30px;
   width: fit-content;
   box-shadow: none;
   background: transparent;
@@ -6399,4 +6400,9 @@ b.center {
 /* значки «+» і «⠿» біля блока слідують за курсором без затримки */
 .milkdown .milkdown-block-handle {
   transition: opacity 0.1s !important;
+}
+
+/* верхня кнопка лишається лише як підпис згорнутого блока — стрілка вже є зліва */
+.editor .embed.folded .embed-fold svg {
+  display: none;
 }
