@@ -27,6 +27,7 @@ export const SKINS = [
   { id: 'ocean', name: 'Океан', note: 'спокійні блакитні', c: ['#eaf1f7', '#1f6fb2', '#0b1420'] },
   { id: 'forest', name: 'Ліс', note: 'м’який зелений', c: ['#eaf1e8', '#2d7a4d', '#0d1510'] },
   { id: 'lavender', name: 'Лаванда', note: 'ніжно-фіолетова', c: ['#f0ecf7', '#6d47c4', '#130f1c'] },
+  { id: 'sakura', name: 'Сакура', note: 'ніжні рожеві відтінки', c: ['#fbeff2', '#d96a8f', '#1d1217'] },
   { id: 'graphite', name: 'Графіт', note: 'нейтральна, без відтінків', c: ['#ececec', '#444444', '#0f0f0f'] },
   { id: 'contrast', name: 'Контраст', note: 'максимально чітка, для поганого зору', c: ['#ffffff', '#0b57d0', '#000000'] },
 ] as const

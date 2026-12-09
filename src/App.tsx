@@ -40,6 +40,8 @@ import {
   Trash2,
   Undo2,
   Columns2,
+  ChevronLeft,
+  ChevronRight,
   LayoutDashboard,
   FileInput,
   FolderOutput,
@@ -213,6 +215,10 @@ export default function App() {
   const live = useRef({ vault, link, current, split })
   live.current = { vault, link, current, split }
   const treeRef = useRef<Entry[]>([])
+  // історія відкритих файлів для кнопок «назад / вперед»
+  const navHist = useRef<{ list: string[]; i: number }>({ list: [], i: -1 })
+  const navMove = useRef(false)
+  const [, setNavTick] = useState(0)
   treeRef.current = tree
   const syncSoon = (ms = 1500) => {
     clearTimeout(syncTimer.current)
@@ -320,6 +326,7 @@ export default function App() {
     // нотатки в сховищі браузера: просимо браузер не видаляти їх самостійно (при нестачі місця чи «давно не заходили»)
     if (v.kind === 'idb') navigator.storage?.persisted?.().then((ok) => ok || navigator.storage.persist()).catch(() => {})
     setVault(v)
+    navHist.current = { list: [], i: -1 }
     forgetUrls()
     await loadSettings(v)
     void cleanTrash(v).catch(() => {})
@@ -658,6 +665,14 @@ export default function App() {
     if (binary) setFileView(await fileUrl(v, path).catch(() => null))
     else if (isNote(path)) void snapshot(v.name, path, text, true).catch(() => {})
     setCurrent(path)
+    if (!navMove.current) {
+      const h = navHist.current
+      if (h.list[h.i] !== path) {
+        h.list = [...h.list.slice(0, h.i + 1), path].slice(-60)
+        h.i = h.list.length - 1
+      }
+    }
+    setNavTick((x) => x + 1)
     setContent(text)
     setVersion((x) => x + 1)
     setPanel(null)
@@ -681,6 +696,39 @@ export default function App() {
       return next
     })
   }
+
+  /** Крок по історії відкритих файлів: -1 — назад, 1 — вперед (зниклі файли пропускаємо). */
+  async function navGo(dir: -1 | 1) {
+    const h = navHist.current
+    let i = current ? h.i + dir : dir < 0 ? h.i : h.i + 1
+    while (i >= 0 && i < h.list.length && !files.includes(h.list[i])) i += dir
+    if (i < 0 || i >= h.list.length) return
+    h.i = i
+    navMove.current = true
+    try {
+      await openFile(h.list[i])
+    } finally {
+      navMove.current = false
+    }
+  }
+  const navCan = (dir: -1 | 1) => {
+    const h = navHist.current
+    const from = current ? h.i + dir : dir < 0 ? h.i : h.i + 1
+    for (let i = from; i >= 0 && i < h.list.length; i += dir) if (files.includes(h.list[i])) return true
+    return false
+  }
+  const navBack = navCan(-1)
+  const navFwd = navCan(1)
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      e.preventDefault()
+      void navGo(e.key === 'ArrowLeft' ? -1 : 1)
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  })
 
   function closeTab(path: string) {
     if (!vault) return
@@ -1445,6 +1493,16 @@ export default function App() {
 
       <main className="main">
         <header className="bar">
+          {(
+            <span className="nav-hist">
+              <button className="icon" title="Назад (Alt+←)" aria-label="Назад" disabled={!navBack} onClick={() => void navGo(-1)}>
+                <ChevronLeft size={19} />
+              </button>
+              <button className="icon" title="Вперед (Alt+→)" aria-label="Вперед" disabled={!navFwd} onClick={() => void navGo(1)}>
+                <ChevronRight size={19} />
+              </button>
+            </span>
+          )}
           {current ? (
             <span className={`crumb-wrap ${wide ? 'fixed' : ''}`}>
               <button className="crumb" onClick={openNav} title={wide ? `${current}

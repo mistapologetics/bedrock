@@ -79,15 +79,15 @@ export default function VerseCard(c: ToolCtx) {
   const [busy, setBusy] = useState(false)
   const cv = useRef<HTMLCanvasElement>(null)
 
-  const load = async () => {
+  const load = async (trId = tr) => {
     setErr('')
     const ref = findRefs(q.includes(':') ? q : '')[0]?.ref
     if (!ref) return setErr('Введіть посилання, наприклад «Ів 3:16» або «Пс 23:1-3».')
     setBusy(true)
     try {
-      const vs = await verses(tr, ref)
+      const vs = await verses(trId, ref)
       setText(vs.map((v) => v.text).join(' '))
-      setCap(`${refTitle(ref)} · ${TRANSLATIONS.find((t) => t.id === tr)?.name ?? ''}`)
+      setCap(`${refTitle(ref)} · ${TRANSLATIONS.find((t) => t.id === trId)?.name ?? ''}`)
     } catch (e) {
       setErr((e as Error).message)
     } finally {
@@ -130,7 +130,7 @@ export default function VerseCard(c: ToolCtx) {
     <div className="tool versecard">
       <div className="tool-bar">
         <input className="input grow" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void load()} placeholder="Посилання: Ів 3:16" />
-        <select className="input" value={tr} onChange={(e) => setTr(e.target.value)} aria-label="Переклад">
+        <select className="input" value={tr} onChange={(e) => (setTr(e.target.value), text && void load(e.target.value))} aria-label="Переклад">
           {TRANSLATIONS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
         <button className="btn primary" disabled={busy} onClick={() => void load()}>Створити</button>

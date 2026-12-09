@@ -5724,6 +5724,32 @@ html {
   --m: #a98cf0;
   --sel: #a98cf0;
 }
+[data-skin='sakura'] {
+  --bg: #fbeff2;
+  --surface: #fff8fa;
+  --surface-2: #f6e0e7;
+  --line: #f0d3dc;
+  --line-2: #e4bccb;
+  --text: #3a2330;
+  --muted: #8a6275;
+  --faint: #c4a2b2;
+  --glass: color-mix(in srgb, #fff8fa 82%, transparent);
+  --m: #d96a8f;
+  --sel: #e8789c;
+}
+[data-skin='sakura'][data-theme='dark'] {
+  --bg: #1d1217;
+  --surface: #271a21;
+  --surface-2: #33222b;
+  --line: #43303a;
+  --line-2: #5a4250;
+  --text: #f6e6ec;
+  --muted: #c49aad;
+  --faint: #86606f;
+  --glass: color-mix(in srgb, #271a21 82%, transparent);
+  --m: #f08cac;
+  --sel: #f08cac;
+}
 [data-skin='graphite'] {
   --bg: #ececec;
   --surface: #fafafa;
@@ -6070,4 +6096,247 @@ b.center {
 }
 .tpl-fields textarea {
   resize: vertical;
+}
+
+/* Назад / вперед по відкритих нотатках */
+.nav-hist {
+  display: inline-flex;
+  flex: none;
+  gap: 0;
+  margin-right: 2px;
+}
+.nav-hist .icon:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* ---------- Згортання в нотатці ---------- */
+.editor .fold-hidden {
+  display: none !important;
+}
+.editor .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6, blockquote) {
+  position: relative;
+}
+.fold-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--faint);
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.15s, color 0.15s, background 0.15s, opacity 0.15s;
+}
+.fold-btn:hover {
+  color: var(--m);
+  background: var(--m-soft);
+}
+.fold-btn.closed {
+  transform: rotate(-90deg);
+}
+.fold-btn.head,
+.fold-btn.quote {
+  position: absolute;
+  left: -26px;
+  top: 0.45em;
+  opacity: 0;
+}
+.fold-btn.quote {
+  left: -24px;
+  top: 6px;
+}
+.editor .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6):hover .fold-btn,
+.editor .milkdown .ProseMirror blockquote:hover .fold-btn,
+.fold-btn.closed,
+.fold-btn:focus-visible {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .fold-btn.head,
+  .fold-btn.quote {
+    opacity: 0.7;
+  }
+}
+@media (max-width: 720px) {
+  .fold-btn.head,
+  .fold-btn.quote {
+    left: -19px;
+    width: 20px;
+    height: 24px;
+  }
+}
+.fold-count {
+  margin-left: 8px;
+  padding: 1px 9px;
+  border-radius: 99px;
+  font: 600 12px/1.6 var(--font-ui, inherit);
+  letter-spacing: 0;
+  color: var(--m);
+  background: var(--m-soft);
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+}
+.editor .milkdown .ProseMirror blockquote.fold-closed > :not(:first-child) {
+  display: none;
+}
+.editor .milkdown .ProseMirror blockquote.fold-closed > p:first-of-type {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  opacity: 0.8;
+}
+/* зображення (блок Crepe) */
+.fold-img-bar {
+  position: relative;
+  height: 0;
+  overflow: visible;
+}
+.fold-img-bar .fold-btn.img {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  left: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow: 0 1px 6px #0003;
+  opacity: 0;
+}
+.fold-img-bar.closed .fold-btn.img {
+  position: static;
+  opacity: 1;
+  box-shadow: none;
+  background: transparent;
+}
+.editor .milkdown .ProseMirror:hover .fold-img-bar .fold-btn.img,
+.fold-img-bar .fold-btn.img:focus-visible {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .fold-img-bar .fold-btn.img {
+    opacity: 0.85;
+  }
+}
+.fold-img-bar.closed {
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 4px 10px 4px 6px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.fold-img-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* ![[фото]] і ![[схема]]: кнопка згортання та зміна розміру */
+.editor .embed .embed-pic {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
+.editor .embed img[style*='width'] {
+  max-height: none;
+  max-width: 100%;
+}
+.embed-fold {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font: 600 12.5px/1 var(--font-ui, inherit);
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  box-shadow: 0 1px 6px #0003;
+  cursor: pointer;
+}
+.embed-fold svg {
+  flex: none;
+  transition: transform 0.15s;
+}
+.embed-fold span {
+  display: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.editor .embed.folded {
+  min-height: 0;
+}
+.editor .embed.folded .embed-pic {
+  display: none;
+}
+.editor .embed.folded .embed-fold {
+  position: static;
+  display: flex;
+  width: fit-content;
+  box-shadow: none;
+  background: transparent;
+  color: var(--muted);
+}
+.editor .embed.folded .embed-fold span {
+  display: inline;
+}
+.editor .embed.folded .embed-fold svg {
+  transform: rotate(-90deg);
+}
+.editor .embed.drawing-embed.folded::after {
+  display: none;
+}
+.embed-grip {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  box-shadow: 0 1px 6px #0003;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.embed-grip::before {
+  content: '';
+  position: absolute;
+  inset: 6px 5px 5px 6px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+}
+.editor .embed:hover .embed-grip,
+.embed-grip:active {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .embed-grip {
+    opacity: 0.85;
+  }
+}
+
+.editor .embed {
+  position: relative;
 }
