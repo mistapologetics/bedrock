@@ -3,6 +3,7 @@ import { collab, collabServiceCtx } from '@milkdown/plugin-collab'
 import type { LiveRoom } from './live'
 import { Crepe } from '@milkdown/crepe'
 import { editorViewCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core'
+import type { Ctx } from '@milkdown/kit/ctx'
 import { $prose, callCommand, insert } from '@milkdown/kit/utils'
 import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
@@ -10,7 +11,7 @@ import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import { toggleEmphasisCommand, toggleStrongCommand, turnIntoTextCommand, wrapInBlockquoteCommand, wrapInBulletListCommand, wrapInHeadingCommand } from '@milkdown/kit/preset/commonmark'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
-import { linkTarget, unescapeWiki } from './md'
+import { isDrawing, linkTarget, unescapeWiki } from './md'
 import { findRefs, type Ref } from './bible'
 import { compile, glossaryTips, type Matcher, type Term } from './glossary'
 
@@ -33,6 +34,10 @@ type Props = {
   names?: string[]
   /** ![[Файл]] у тексті: що показати (малюнок, фото чи уривок нотатки) */
   embed?(name: string): Promise<Embed | null>
+  /** Клік по схемі (![[….excalidraw]]) у тексті: редагувати її на місці. Без цього — відкриває файл. */
+  onEditDrawing?(name: string): void
+  /** Пункт «Схема» в меню «/»: створити малюнок прямо в нотатці */
+  onNewDrawing?(): void
   /** спільний сейф: редактор уміє приєднатися до кімнати наживо (сама кімната — в live) */
   collab?: boolean
   live?: LiveRoom | null
@@ -150,9 +155,16 @@ export type EditorApi = {
   /** Вставити блок markdown після поточного абзацу (напр. цитату вірша). */
   block(md: string): void
   focus(): void
+  /** Вставити ![[name]] окремим рядком і порожній рядок під ним — курсор там, щоб писати далі */
+  embedBlock(name: string): void
+  /** Перемалювати вбудований ![[…]] після того, як файл змінився */
+  refreshEmbed(name: string): void
 }
 
 const WIKI = /\[\[([^\]\n]+?)\]\]/g
+
+const PEN_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>'
 
 const NO_TERMS: Term[] = []
 
@@ -228,11 +240,11 @@ function linkAtCaret(root: HTMLElement) {
   return null
 }
 
-export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, onCaretBible, readOnly = false, names = [], embed, collab: withCollab = false, live: room = null, glossary = NO_TERMS }: Props) {
+export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible = false, onCaretBible, readOnly = false, names = [], embed, onEditDrawing, onNewDrawing, collab: withCollab = false, live: room = null, glossary = NO_TERMS }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const gloss = useMemo(() => compile(glossary), [glossary])
-  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, gloss })
-  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, gloss }
+  const cb = useRef({ onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, onEditDrawing, onNewDrawing, gloss })
+  cb.current = { onChange, onOpenLink, onCaretLink, onUpload, resolveUrl, onReady, bible, onCaretBible, readOnly, names, embed, onEditDrawing, onNewDrawing, gloss }
   const [ac, setAc] = useState<Ac | null>(null)
   const acRef = useRef<Ac | null>(null)
   acRef.current = ac
@@ -284,6 +296,21 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
           },
           listGroup: { label: 'Списки', bulletList: { label: 'Маркований' }, orderedList: { label: 'Нумерований' }, taskList: { label: 'Завдання' } },
           advancedGroup: { label: 'Інше', image: { label: 'Зображення' }, codeBlock: { label: 'Код' }, table: { label: 'Таблиця' }, math: { label: 'Формула' } },
+          buildMenu: (b: { getGroup(k: string): { addItem(k: string, i: { label: string; icon: string; onRun(ctx: Ctx): void }): unknown } }) => {
+            if (!cb.current.onNewDrawing) return
+            b.getGroup('advanced').addItem('scheme', {
+              label: 'Схема (малюнок)',
+              icon: PEN_ICON,
+              onRun: (ctx) => {
+                // власні пункти меню самі не стирають набране після «/»
+                const v = ctx.get(editorViewCtx)
+                const { $from } = v.state.selection
+                const i = $from.parent.textContent.slice(0, $from.parentOffset).lastIndexOf('/')
+                if (i >= 0) v.dispatch(v.state.tr.delete($from.start() + i, $from.pos))
+                cb.current.onNewDrawing?.()
+              },
+            })
+          },
         } as never,
         [Crepe.Feature.ImageBlock]: {
           onUpload: upload,
@@ -305,12 +332,16 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     crepe.editor.config((ctx) => ctx.update(remarkStringifyOptionsCtx, (o) => ({ ...o, bullet: '-' as const })))
     // ![[Малюнок.excalidraw]] / ![[фото.jpg]] / ![[Нотатка]] — показуємо сам вміст під посиланням
     const shown = new Map<string, Embed | null | Promise<Embed | null>>()
+    const vers = new Map<string, number>()
     const widget = (name: string) => () => {
       const box = document.createElement('span')
       box.className = 'embed'
       box.contentEditable = 'false'
-      box.title = `Відкрити «${name}»`
-      box.onmousedown = (e) => (e.preventDefault(), cb.current.onOpenLink(name))
+      // схему можна змінювати прямо тут, не виходячи з нотатки
+      const drawing = isDrawing(name)
+      const open = () => (drawing && cb.current.onEditDrawing ? cb.current.onEditDrawing(name) : cb.current.onOpenLink(name))
+      box.title = drawing && cb.current.onEditDrawing ? 'Змінити схему' : `Відкрити «${name}»`
+      box.onmousedown = (e) => (e.preventDefault(), open())
       const fill = (r: Embed | null) => {
         box.replaceChildren()
         if (!r) {
@@ -326,8 +357,8 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
           a.src = r.url
           box.append(a)
         } else if ('url' in r) {
-          box.className = 'embed'
-          box.onmousedown = (e) => (e.preventDefault(), cb.current.onOpenLink(name))
+          box.className = drawing ? 'embed drawing-embed' : 'embed'
+          box.onmousedown = (e) => (e.preventDefault(), open())
           const img = document.createElement('img')
           img.src = r.url
           img.alt = name
@@ -337,7 +368,7 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
           b.textContent = name
           const t = document.createElement('span')
           t.textContent = r.text
-          box.className = 'embed note'
+          box.className = drawing ? 'embed note drawing-embed' : 'embed note'
           box.append(b, t)
         }
       }
@@ -357,7 +388,8 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
         if (!node.isText || !node.text?.includes('![[')) return
         for (const m of node.text.matchAll(EMBED)) {
           const name = linkTarget(m[1])
-          out.push(Decoration.widget(pos + m.index! + m[0].length, widget(name), { key: 'embed:' + name, side: 1 }))
+          if (isDrawing(name)) out.push(Decoration.inline(pos + m.index!, pos + m.index! + m[0].length, { class: 'embed-src' }))
+          out.push(Decoration.widget(pos + m.index! + m[0].length, widget(name), { key: 'embed:' + name + ':' + (vers.get(name) ?? 0), side: 1 }))
         }
       })
       return DecorationSet.create(doc, out)
@@ -368,7 +400,7 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
         () =>
           new Plugin<DecorationSet>({
             key,
-            state: { init: (_, st) => embeds(st.doc), apply: (tr, old) => (tr.docChanged ? embeds(tr.doc) : old) },
+            state: { init: (_, st) => embeds(st.doc), apply: (tr, old) => (tr.docChanged || tr.getMeta(key) ? embeds(tr.doc) : old) },
             props: { decorations: (st) => key.getState(st) },
           }),
       ),
@@ -468,6 +500,22 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
         run(insert(md))
       },
       focus: () => view().focus(),
+      embedBlock: (name) => {
+        const v = view()
+        const { state } = v
+        const { $from } = state.selection
+        const para = state.schema.nodes.paragraph
+        const at = $from.depth >= 1 ? ($from.parent.content.size === 0 && $from.depth === 1 ? [$from.before(1), $from.after(1)] : [$from.after(1), $from.after(1)]) : [state.doc.content.size, state.doc.content.size]
+        const first = para.create(null, state.schema.text(`![[${name}]]`))
+        const tr = state.tr.replaceWith(at[0], at[1], [first, para.create()])
+        tr.setSelection(TextSelection.near(tr.doc.resolve(at[0] + first.nodeSize + 1)))
+        v.dispatch(tr.scrollIntoView())
+      },
+      refreshEmbed: (name) => {
+        shown.delete(name)
+        vers.set(name, (vers.get(name) ?? 0) + 1)
+        view().dispatch(view().state.tr.setMeta(key, 'refresh'))
+      },
     }
     // Підказки назв після «[[»
     const findAc = () => {

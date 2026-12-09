@@ -625,8 +625,75 @@ code {
   min-height: 0;
   padding-top: 58px;
 }
-.drawing .excalidraw {
+.drawing-host {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+.drawing .excalidraw,
+.draw-sheet .excalidraw {
   --color-primary: var(--m);
+}
+
+/* Схема поверх нотатки */
+.draw-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.draw-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  padding-top: max(10px, env(safe-area-inset-top));
+  border-bottom: 1px solid var(--line);
+}
+.draw-sheet-head b {
+  font-family: var(--font-display, inherit);
+  font-size: 16px;
+}
+.draw-sheet-head span {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.draw-sheet .drawing-host {
+  flex: 1;
+}
+.embed-src {
+  font-size: 12px;
+  opacity: 0.45;
+}
+/* Схема в тексті нотатки: клік — змінити */
+.embed.drawing-embed {
+  position: relative;
+  cursor: pointer;
+}
+.embed.drawing-embed::after {
+  content: 'Змінити';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--m);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.embed.drawing-embed:hover::after {
+  opacity: 0.95;
+}
+@media (pointer: coarse) {
+  .embed.drawing-embed::after {
+    opacity: 0.9;
+  }
 }
 
 /* Зміст збоку (широкий екран) */

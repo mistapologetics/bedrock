@@ -1,6 +1,6 @@
 // Шторки «Кошик», «Історія версій», «Нагадування» і панель форматування над клавіатурою телефона.
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Bell, Bold, Brackets, ChevronDown, FileText, Folder, Heading, Image, Italic, List, ListTodo, Quote, RotateCcw, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bell, Bold, Brackets, ChevronDown, FileText, Folder, Heading, Image, Italic, List, ListTodo, PenTool, Quote, RotateCcw, Trash2 } from 'lucide-react'
 import { listTrash, peekTrash, TRASH_DAYS, versions, type TrashItem, type Version } from './data'
 import { stem } from './md'
 import { dayKey } from './tasks'
@@ -181,7 +181,7 @@ export function ReminderSheet({ onAdd, onClose, extra }: { onAdd(date: string, t
 
 // ---------- Панель над клавіатурою ----------
 
-export function EditorBar({ api, onPhoto, onRemind, onDone }: { api: EditorApi; onPhoto(): void; onRemind(): void; onDone(): void }) {
+export function EditorBar({ api, onDraw, onPhoto, onRemind, onDone }: { api: EditorApi; onDraw?(): void; onPhoto(): void; onRemind(): void; onDone(): void }) {
   const tap = (fn: () => void) => ({
     onPointerDown: (e: React.PointerEvent) => e.preventDefault(), // не забирати фокус у тексту — клавіатура не ховається
     onMouseDown: (e: React.MouseEvent) => e.preventDefault(),
@@ -214,6 +214,11 @@ export function EditorBar({ api, onPhoto, onRemind, onDone }: { api: EditorApi; 
         <button {...tap(onPhoto)} aria-label="Фото">
           <Image size={19} />
         </button>
+        {onDraw && (
+          <button {...tap(onDraw)} aria-label="Схема">
+            <PenTool size={19} />
+          </button>
+        )}
         <button {...tap(onRemind)} aria-label="Нагадати">
           <Bell size={19} />
         </button>

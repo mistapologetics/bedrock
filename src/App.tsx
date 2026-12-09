@@ -172,6 +172,8 @@ export default function App() {
   const [settings, setSettings] = useState<Settings>(emptySettings)
   const [inEditor, setInEditor] = useState(false)
   const [editor, setEditor] = useState<EditorApi | null>(null)
+  /** схема, яку зараз малюють поверх нотатки (файл .excalidraw поруч із нотаткою) */
+  const [draw, setDraw] = useState<{ path: string; name: string; json: string } | null>(null)
   const [fileView, setFileView] = useState<string | null>(null)
   const photoInput = useRef<HTMLInputElement>(null)
   // властивості нотатки (frontmatter) живуть окремо від тексту в редакторі
@@ -1088,6 +1090,47 @@ export default function App() {
     }
     return { text: baseName(path) }
   }
+  // ---------- Схема всередині нотатки ----------
+  // Схема — звичайний файл .excalidraw поруч із нотаткою, а в тексті стоїть ![[Схема.excalidraw]] (так само в Obsidian).
+  // Клік по малюнку відкриває полотно поверх нотатки; після «Готово» малюнок у тексті оновлюється.
+  const drawSave = useRef<{ t: number; path: string; json: string } | null>(null)
+  const saveDrawing = async () => {
+    const p = drawSave.current
+    if (!p || !vault) return
+    drawSave.current = null
+    clearTimeout(p.t)
+    await vault.write(p.path, p.json)
+    setIndex((m) => new Map(m).set(p.path, p.json))
+    syncSoon()
+  }
+  const queueDrawing = (path: string, json: string) => {
+    clearTimeout(drawSave.current?.t)
+    drawSave.current = { path, json, t: window.setTimeout(() => void saveDrawing(), 600) }
+  }
+  const editDrawing = async (name: string) => {
+    if (!vault) return
+    const path = resolve(name, files)
+    if (!path) return say('Не знайшов файл схеми')
+    await flush()
+    setDraw({ path, name, json: await vault.read(path) })
+  }
+  const closeDrawing = async () => {
+    const d = draw
+    await saveDrawing()
+    setDraw(null)
+    if (d) (editor?.refreshEmbed(d.name), editor?.focus())
+  }
+  const newDrawing = async () => {
+    if (!vault || !current || !isNote(current) || !editor || readOnly) return
+    const path = await freeName(vault, dirName(current), `${stem(current)} — схема`, DRAW_EXT)
+    const json = JSON.stringify({ type: 'excalidraw', version: 2, source: 'bedrock', elements: [], appState: {}, files: {} })
+    await vault.write(path, json)
+    await load(vault)
+    editor.embedBlock(baseName(path))
+    setDraw({ path, name: baseName(path), json })
+    syncSoon()
+  }
+
   const propKeys = useMemo(() => {
     const c = new Map<string, number>()
     for (const t of index.values()) if (t.startsWith('---')) for (const p of splitFrontmatter(t).props) c.set(p.key, (c.get(p.key) ?? 0) + 1)
@@ -1238,6 +1281,7 @@ export default function App() {
   const commands: Command[] = [
     { id: 'new', label: 'Створити нотатку', icon: <FilePlus size={17} />, keys: 'Alt N', run: () => newHere() },
     { id: 'canvas', label: 'Нова дошка (картки й стрілки)', icon: <LayoutDashboard size={17} />, run: () => newHere(here, undefined, 'canvas') },
+    ...(current && isNote(current) && editor && !readOnly ? [{ id: 'scheme', label: 'Схема в нотатці (малювати під текстом)', icon: <PenTool size={17} />, run: () => void newDrawing() }] : []),
     { id: 'draw', label: 'Новий малюнок', icon: <PenTool size={17} />, run: () => newHere(here, undefined, 'drawing') },
     { id: 'folder', label: 'Нова папка або пласт', icon: <Layers size={17} />, run: () => newHere(here, undefined, 'folder') },
     { id: 'home', label: 'Огляд сейфу', icon: <House size={17} />, run: goHome },
@@ -1520,6 +1564,8 @@ export default function App() {
                 readOnly={readOnly}
                 names={linkNames}
                 embed={embedOf}
+                onEditDrawing={readOnly ? undefined : (n) => void editDrawing(n)}
+                onNewDrawing={readOnly ? undefined : () => void newDrawing()}
                 collab={shared}
                 live={room}
               />
@@ -1601,6 +1647,20 @@ export default function App() {
         )}
       </main>
 
+      {draw && (
+        <div className="draw-sheet" role="dialog" aria-label="Схема">
+          <div className="draw-sheet-head">
+            <b>Схема</b>
+            <span>Зберігається сама</span>
+            <button className="btn primary" onClick={() => void closeDrawing()}>
+              Готово
+            </button>
+          </div>
+          <Suspense fallback={<div className="empty-state">Завантажуємо полотно…</div>}>
+            <DrawingView initial={draw.json} dark={theme.dark} onChange={(json) => queueDrawing(draw.path, json)} />
+          </Suspense>
+        </div>
+      )}
       {wide && split && !focus && vault && (
         <Suspense fallback={null}>
         <Pane
@@ -1652,7 +1712,7 @@ export default function App() {
       )}
 
       {typing && inEditor && editor && current && isNote(current) && (
-        <EditorBar api={editor} onPhoto={() => photoInput.current?.click()} onRemind={() => setPanel({ type: 'remind' })} onDone={() => (document.activeElement as HTMLElement | null)?.blur()} />
+        <EditorBar api={editor} onDraw={readOnly ? undefined : () => void newDrawing()} onPhoto={() => photoInput.current?.click()} onRemind={() => setPanel({ type: 'remind' })} onDone={() => (document.activeElement as HTMLElement | null)?.blur()} />
       )}
       <input ref={photoInput} type="file" accept="image/*" multiple hidden onChange={(e) => (void pickPhotos(e.target.files), (e.target.value = ''))} />
 

@@ -18,7 +18,7 @@ export default function DrawingView({ initial, dark, onChange }: Props) {
   }, [])
 
   return (
-    <div className="drawing">
+    <div className="drawing-host">
       <Excalidraw
         initialData={data}
         langCode="uk-UA"
