@@ -21,7 +21,7 @@ export type Account = { name: string; username: string | null; avatar: string | 
 export type Role = 'owner' | 'edit' | 'read'
 export type CloudVault = { id: number; name: string; files: number; updatedAt: string; role?: Role; members?: number; ownerName?: string; encrypted?: boolean; keys?: VaultKeys }
 export type Member = { user: number; name: string; avatar: string | null; role: Role; me: boolean }
-export type Link = { vaultId: number; vaultName: string; lastRev: number; synced: Record<string, string>; lastSync?: number; bin?: Record<string, { size: number; hash: string }>; role?: Role; encrypted?: boolean }
+export type Link = { vaultId: number; vaultName: string; lastRev: number; synced: Record<string, string>; lastSync?: number; bin?: Record<string, { size: number; hash: string }>; role?: Role; encrypted?: boolean; /** не віддавати в хмару нові картинки й файли — вони лишаються на пристрої */ textOnly?: boolean }
 export type Device = { id: number; device: string; lastUsed: string | null; createdAt: string; current: boolean }
 type ServerFile = { path: string; content: string | null; hash: string | null; rev: number; deleted: boolean }
 type PushResult = { path: string; ok: true; hash: string | null; rev: number } | { path: string; conflict: true; server: ServerFile | null } | { path: string; error: string }
@@ -123,8 +123,21 @@ export const clearLinks = () => clear(links)
 // із недопустимою назвою просто пропускаємо, щоб він не зупиняв синхронізацію всього іншого.
 const SYNCABLE = /\.(md|excalidraw|canvas|txt|png|jpe?g|webp|gif|pdf|webm|ogg|m4a|mp3)$/i
 export const BINARY = /\.(png|jpe?g|webp|gif|pdf|webm|ogg|m4a|mp3)$/i
+// Каталог вкладень пристрою для передачі між власними пристроями (catalog.ts): .bedrock/att/<пристрій>/catalog.json + ескізи.
+export const ATT_DIR = '.bedrock/att'
+const ATT_RE = /^\.bedrock\/att\/[a-f0-9]{16,32}\/(?:catalog\.json|[a-f0-9]{8,64}\.(?:webp|jpg))$/
+export const isAtt = (p: string) => p.startsWith(ATT_DIR + '/')
+async function listAtt(v: Vault) {
+  const out: string[] = []
+  for (const d of await v.list(ATT_DIR)) {
+    if (!d.dir) continue
+    for (const f of await v.list(`${ATT_DIR}/${d.name}`)) if (!f.dir && ATT_RE.test(`${ATT_DIR}/${d.name}/${f.name}`)) out.push(`${ATT_DIR}/${d.name}/${f.name}`)
+  }
+  return out
+}
 const okPath = (p: string, dir: boolean) =>
   p === SETTINGS ||
+  ATT_RE.test(p) ||
   (p.length <= 400 &&
     !p.includes('\\') &&
     !/[\u0000-\u001f\u007f:*?"<>|]/.test(p) &&
@@ -175,7 +188,7 @@ const OVERLAP_MS = 120_000
 /** Скільки вмісту просимо за один запит (сервер теж не віддає більше ~6 МБ). */
 const PULL_BYTES = 6 * 1024 * 1024
 
-type Local = { hash: string; content?: string; blob?: Blob; plain?: string }
+type Local = { hash: string; content?: string; blob?: Blob; plain?: string; /** файл не читали (відбиток відомий) — прочитаємо, лише якщо знадобиться віддати */ lazy?: string }
 
 // Остання спільна з сервером версія тексту нотатки — щоб зливати зміни з двох пристроїв, а не робити копію
 const bases = createStore('bedrock-bases', 'text')
@@ -199,16 +212,28 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
   const EMPTY = await sha256('')
   const paths = flat(await v.tree())
   if (await v.exists(SETTINGS)) paths.push(SETTINGS)
+  paths.push(...(await listAtt(v)))
   for (const path of paths) {
     if (isDirPath(path)) {
       if (okPath(path.slice(0, -1), true)) local.set(path, { content: '', hash: EMPTY })
       continue
     }
     if (!okPath(path, false)) continue
+    // ескізи каталогу незмінні (назва = відбиток) — відомий файл навіть не відкриваємо
+    if (isAtt(path) && BINARY.test(path) && bin[path]) {
+      local.set(path, { hash: bin[path].hash, lazy: path })
+      continue
+    }
     if (BINARY.test(path)) {
       // фото не перечитуємо щоразу: якщо розмір той самий — відбиток із пам'яті
       const blob = await v.readBlob(path).catch(() => null)
       if (!blob) continue
+      // Нове вкладення, яке не підемо віддавати (завелике або людина вибрала «лише нотатки»), навіть не кодуємо в base64:
+      // для гігабайтного імпорту це різниця між секундами й хвилинами та пам'яттю, що закінчується.
+      if (!isAtt(path) && !(path in link.synced) && (link.textOnly || Math.ceil(blob.size / 3) * 4 > MAX_CLOUD_FILE)) {
+        if (!link.textOnly && !report.tooBig.includes(path)) report.tooBig.push(path)
+        continue
+      }
       const known = bin[path]
       if (known && known.size === blob.size) local.set(path, { hash: known.hash, blob })
       else {
@@ -224,7 +249,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
     const content = await E(plain)
     local.set(path, { content, hash: await sha256(content), plain })
   }
-  const contentOf = async (f: Local) => (f.content ??= f.blob ? await E(await toBase64(f.blob)) : '')
+  const contentOf = async (f: Local) => (f.content ??= f.blob ? await E(await toBase64(f.blob)) : f.lazy ? await E(await toBase64(await v.readBlob(f.lazy))) : '')
   const dirGone: string[] = [] // папки, видалені на іншому пристрої: прибираємо в кінці, якщо в них нічого не лишилось
 
   const writeLocal = async (path: string, content: string) => {
@@ -253,6 +278,12 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
   }
   // Змінено і тут, і там: налаштування зливаємо, а для решти лишаємо обидві версії
   const bothChanged = async (path: string, server: ServerFile) => {
+    if (isAtt(path)) {
+      // каталог пристрою веде лише сам пристрій-власник; якщо збіглося — приймаємо серверну версію (власник перебудує свою)
+      await writeLocal(path, server.content ?? '')
+      link.synced[path] = server.hash!
+      return
+    }
     if (path === SETTINGS) {
       await writeLocal(path, await E(mergeSettings(await D(await contentOf(local.get(path)!)), await D(server.content ?? ''))))
       link.synced[path] = server.hash!
@@ -279,7 +310,7 @@ export async function syncVault(v: Vault, link: Link, hooks: SyncHooks = {}): Pr
     report.pulled.push(path)
   }
   const removeLocal = async (path: string) => {
-    if (hooks.remove && path !== SETTINGS) await hooks.remove(path)
+    if (hooks.remove && path !== SETTINGS && !isAtt(path)) await hooks.remove(path)
     else await v.remove(path)
     local.delete(path)
     delete bin[path]

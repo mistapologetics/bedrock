@@ -5377,3 +5377,87 @@ html {
   justify-content: center;
   padding-block: 7px;
 }
+
+/* ---------- Вкладення між пристроями ---------- */
+.p2p {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.p2p h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.p2p p {
+  margin: 0;
+}
+.p2p-list {
+  margin-top: 0;
+}
+.p2p-list .device small.on {
+  color: var(--min-malachite);
+}
+.p2p-add {
+  justify-self: start;
+}
+.p2p-box {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  min-height: 132px;
+  align-content: start;
+}
+.p2p-box.ok {
+  border-color: var(--min-malachite);
+}
+.p2p-box .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.p2p-code {
+  font: 700 22px/1.2 var(--ui);
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  padding: 10px 12px;
+  width: 11em;
+  max-width: 100%;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+}
+.p2p-bigcode {
+  font: 800 30px/1.1 var(--ui);
+  letter-spacing: 0.22em;
+  text-align: center;
+  padding: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+.p2p-get {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.p2p-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.p2p-bar i {
+  display: block;
+  height: 100%;
+  background: var(--min-malachite);
+  transition: width 0.3s;
+}

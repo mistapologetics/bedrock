@@ -79,6 +79,10 @@ import type { LiveRoom } from './live'
 import { TOOLS, toolById, type ToolCtx } from './tools/registry'
 import { captureToken, SIGNED_OUT, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
 import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
+import { BINARY, isAtt } from './sync'
+import { buildCatalog, forgetRemote, loadRemote, placeholderUrl, remoteAll, stopCatalog } from './catalog'
+import { enablePeer } from './peer'
+import { fetchForNote, onFetched, refreshMissing, setFetchContext } from './fetcher'
 
 const DrawingView = lazy(() => import('./DrawingView'))
 // Редактор (з CodeMirror і формулами) важкий — вантажимо окремо, щоб огляд відкривався одразу
@@ -200,6 +204,8 @@ export default function App() {
   const runSync = useRef<() => Promise<void>>(async () => {})
   const live = useRef({ vault, link, current, split })
   live.current = { vault, link, current, split }
+  const treeRef = useRef<Entry[]>([])
+  treeRef.current = tree
   const syncSoon = (ms = 1500) => {
     clearTimeout(syncTimer.current)
     syncTimer.current = window.setTimeout(() => void runSync.current(), ms)
@@ -423,6 +429,8 @@ export default function App() {
       setSync('idle')
       setSyncErr(null)
       if (report.pulled.includes(SETTINGS)) await loadSettings(v)
+      // приїхали каталоги вкладень інших пристроїв — оновити ескізи й лічильник «забрати»
+      if (report.pulled.some(isAtt)) void loadRemote(v).then(() => refreshMissing(treeRef.current))
       if (live.current.split && report.pulled.includes(live.current.split)) setSplitRev((x) => x + 1)
       if (report.pulled.length || report.conflicts.length) {
         forgetUrls()
@@ -507,6 +515,64 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault, linkedId, token])
+
+  // ---------- Вкладення між власними пристроями (див. catalog.ts, fetcher.ts, peer.ts) ----------
+
+  useEffect(() => void enablePeer(!!token), [token])
+
+  const textOnly = !!link?.textOnly
+  useEffect(() => {
+    if (!vault || !linkedId) {
+      void setFetchContext(null)
+      forgetRemote()
+      return
+    }
+    void setFetchContext(textOnly ? { vault, cloudId: linkedId } : null, treeRef.current)
+    if (!textOnly) void loadRemote(vault)
+    return () => void setFetchContext(null)
+  }, [vault, linkedId, textOnly])
+
+  // каталог цього пристрою: коли змінився набір вкладень
+  const attSig = useMemo(() => {
+    let n = 0
+    let h = 0
+    for (const p of files)
+      if (BINARY.test(p) && !isAtt(p)) {
+        n++
+        for (let i = 0; i < p.length; i++) h = (Math.imul(h, 31) + p.charCodeAt(i)) | 0
+      }
+    return `${n}:${h}`
+  }, [files])
+  useEffect(() => {
+    if (!vault || !linkedId || !textOnly || link?.role === 'read') return
+    const t = setTimeout(() => {
+      const l = live.current.link
+      if (live.current.vault !== vault || !l?.textOnly) return
+      void buildCatalog(vault, linkedId, treeRef.current, l.synced, () => syncSoon(500)).catch(() => {})
+    }, 3000)
+    return () => (clearTimeout(t), stopCatalog())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault, linkedId, textOnly, attSig, link?.role])
+
+  // відкрили нотатку — тихо підтягуємо її відсутні картинки з парного пристрою (якщо він у мережі)
+  useEffect(() => {
+    if (!current || content === null || !isNote(current) || !textOnly) return
+    const t = setTimeout(() => void fetchForNote(current, content), 500)
+    return () => clearTimeout(t)
+  }, [current, content, textOnly, link?.lastSync])
+
+  useEffect(() => {
+    let t = 0
+    const off = onFetched(() => {
+      clearTimeout(t)
+      t = window.setTimeout(() => {
+        const v = live.current.vault
+        if (v) void load(v).then((tr) => refreshMissing(tr))
+      }, 1500)
+    })
+    return () => (clearTimeout(t), off())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   async function linkCloud(cv: CloudVault) {
     if (!vault) return
@@ -991,7 +1057,11 @@ export default function App() {
   const embedOf = async (name: string): Promise<Embed | null> => {
     if (!vault) return null
     const path = resolve(name, files)
-    if (!path) return null
+    if (!path) {
+      // ![[фото.png]], яке лишилось на іншому пристрої: ескіз із позначкою «хмарка»
+      for (const [p, items] of remoteAll()) if (isImage(p) && (p === name || p.endsWith('/' + name))) return { url: await placeholderUrl(vault, p, items[0]) }
+      return null
+    }
     if (isImage(path)) return { url: await fileUrl(vault, path) }
     if (isAudio(path)) return { url: await fileUrl(vault, path), audio: true }
     if (isDrawing(path)) {
@@ -1844,6 +1914,13 @@ export default function App() {
           hasKey={hasKey}
           onUnlocked={() => (setHasKey(true), setSync('idle'), void runSync.current())}
           onRole={setRole}
+          tree={tree}
+          onTextOnly={async (on) => {
+            if (!link) return
+            const next = { ...link, textOnly: on }
+            setLink(next)
+            await saveLink(vault.name, next)
+          }}
           onEncrypt={encryptLinked}
           onCompress={() => setPanel({ type: 'compress' })}
         />

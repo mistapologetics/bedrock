@@ -17,6 +17,8 @@ export interface Vault {
   remove(path: string): Promise<void>
   move(from: string, to: string): Promise<void>
   exists(path: string): Promise<boolean>
+  /** Вміст однієї папки (разом зі службовими прихованими): імена й чи це папка. Немає папки — порожньо. */
+  list(path: string): Promise<{ name: string; dir: boolean }[]>
   /** Усе, що є в сейфі, разом зі службовими папками (.bedrock: налаштування, кошик, історія) — для перенесення. */
   listAll(): Promise<{ path: string; dir: boolean }[]>
 }
@@ -120,6 +122,16 @@ export class FsVault implements Vault {
   async remove(path: string) {
     const d = await this.dir(dirName(path))
     await d.removeEntry(baseName(path), { recursive: true })
+  }
+
+  async list(path: string) {
+    const out: { name: string; dir: boolean }[] = []
+    try {
+      for await (const c of (await this.dir(path)).values()) out.push({ name: c.name, dir: c.kind === 'directory' })
+    } catch {
+      /* немає папки */
+    }
+    return out
   }
 
   async exists(path: string) {
@@ -231,6 +243,19 @@ export class IdbVault implements Vault {
 
   async exists(path: string) {
     return (await get(path, this.store)) !== undefined
+  }
+
+  async list(path: string) {
+    const prefix = path ? path + '/' : ''
+    const seen = new Map<string, boolean>()
+    for (const [k, r] of (await entries<string, Rec>(this.store)) as [string, Rec][]) {
+      if (!k.startsWith(prefix) || k === path) continue
+      const rest = k.slice(prefix.length)
+      const i = rest.indexOf('/')
+      const name = i < 0 ? rest : rest.slice(0, i)
+      seen.set(name, (seen.get(name) ?? false) || i >= 0 || r.kind === 'dir')
+    }
+    return [...seen].map(([name, dir]) => ({ name, dir }))
   }
 
   async move(from: string, to: string) {

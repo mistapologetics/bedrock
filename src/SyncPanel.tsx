@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Cloud, CloudOff, ImageDown, KeyRound, Lock, LogOut, Monitor, RefreshCw, Smartphone, Unlink, Users } from 'lucide-react'
 import { createVault, listDevices, listVaults, loginUrl, revokeDevice, type Account, type CloudVault, type Device, type Link } from './sync'
 import { Modal } from './ui'
+import { P2pSection } from './P2pSection'
+import type { Entry } from './vault'
 import { ChangePassword, EncryptSetup, ROLE_TEXT, Sharing, Unlock } from './Share'
 import { saveMaster, type VaultKeys } from './crypto'
 import type { Role } from './sync'
@@ -17,6 +19,8 @@ type Props = {
   error: string | null
   onLink(v: CloudVault): void
   onUnlink(): void
+  /** Чи віддавати в хмару картинки й файли (інакше — лише нотатки) */
+  onTextOnly(on: boolean): void
   onSignOut(): void
   onSyncNow(): void
   onClose(): void
@@ -28,6 +32,8 @@ type Props = {
   onEncrypt(keys: VaultKeys, master: Uint8Array): Promise<void>
   /** Відкрити «Стиснути зображення» (звільнити місце в хмарі) */
   onCompress(): void
+  /** Дерево сейфу — для «Забрати всі вкладення» */
+  tree: Entry[]
 }
 
 export const STATUS_TEXT: Record<SyncStatus, string> = {
@@ -247,6 +253,16 @@ export function SyncPanel(p: Props) {
                 )}
               </p>
             )}
+            {p.link.role !== 'read' && (
+              <label className="check">
+                <input type="checkbox" checked={!!p.link.textOnly} onChange={(e) => p.onTextOnly(e.target.checked)} />
+                <span>
+                  Лише нотатки — картинки й файли не віддавати в хмару
+                  <span className="faint small"> — вони лишаються на цьому пристрої (для великих архівів і щоб не займати місце на сервері). Уже синхронізовані не чіпаємо.</span>
+                </span>
+              </label>
+            )}
+            {p.link.textOnly && <P2pSection tree={p.tree} />}
             {changing && <ChangePassword vaultId={p.link.vaultId} onDone={() => setChanging(false)} />}
             {!p.link.encrypted && solo && !encrypting && (
               <button className="link-btn enc-start" onClick={() => setEncrypting(true)}>

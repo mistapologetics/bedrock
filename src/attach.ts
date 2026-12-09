@@ -2,6 +2,7 @@
 // а в нотатці — звичайне markdown-посилання ![](Вкладення/фото-….png). Стискати чи ні — вирішує людина (див. imagePack.ts).
 import { ATTACH_DIR } from './data'
 import { convertForWeb, needsConvert } from './imagePack'
+import { forgetPlaceholders, placeholderUrl, remoteFor } from './catalog'
 import { dirName, freeName, join, type Vault } from './vault'
 
 export const IMAGE = /\.(png|jpe?g|webp|gif)$/i
@@ -36,6 +37,12 @@ const urls = new Map<string, string>()
 export function forgetUrls() {
   for (const u of urls.values()) URL.revokeObjectURL(u)
   urls.clear()
+  forgetPlaceholders()
+}
+/** Файл на цьому шляху змінився або щойно з'явився — адресу перечитаємо. */
+export function forgetUrl(path: string) {
+  const u = urls.get(path)
+  if (u) (URL.revokeObjectURL(u), urls.delete(path))
 }
 export async function fileUrl(v: Vault, path: string) {
   const hit = urls.get(path)
@@ -57,8 +64,14 @@ export async function resolveImage(v: Vault, url: string, notePath: string | nul
     /* лишаємо як є */
   }
   path = path.replace(/^\.?\//, '')
-  for (const p of [path, notePath ? join(dirName(notePath), path) : null]) {
+  const cands = [path, notePath ? join(dirName(notePath), path) : null]
+  for (const p of cands) {
     if (p && (await v.exists(p))) return fileUrl(v, p).catch(() => url)
+  }
+  // файл лишився на іншому пристрої: показуємо його ескіз із позначкою «хмарка», а не зламане посилання
+  for (const p of cands) {
+    const it = p && isImage(p) ? remoteFor(p)?.[0] : undefined
+    if (p && it) return placeholderUrl(v, p, it).catch(() => url)
   }
   return url
 }
