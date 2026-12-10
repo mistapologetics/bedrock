@@ -14,14 +14,14 @@ export default function Parallels(c: ToolCtx) {
   const [trs, setTrs] = useState<string[]>(() => JSON.parse(localStorage.getItem('bedrock.parallels.trs') ?? 'null') ?? [c.bibleTr, 'NKJV'])
   const [cols, setCols] = useState<Col[]>([])
 
-  const refs = findRefs(q.replace(/;/g, ' ; ')).map((r) => r.ref)
+  const refs = findRefs(q.replace(/;/g, ' ; '), true).map((r) => r.ref)
   useEffect(() => {
     localStorage.setItem('bedrock.parallels.q', q)
     localStorage.setItem('bedrock.parallels.mode', mode)
     localStorage.setItem('bedrock.parallels.trs', JSON.stringify(trs))
   }, [q, mode, trs])
 
-  const key = JSON.stringify([refs.map(refTitle), mode, trs, c.bibleTr])
+  const key = JSON.stringify([refs.map((r) => refTitle(r)), mode, trs, c.bibleTr])
   useEffect(() => {
     const want: Col[] = mode === 'refs' ? refs.slice(0, 6).map((ref) => ({ title: refTitle(ref), tr: c.bibleTr, ref })) : refs[0] ? trs.slice(0, 5).map((tr) => ({ title: ALL.find((t) => t.id === tr)?.name ?? tr, tr, ref: refs[0] })) : []
     setCols(want)
@@ -44,7 +44,7 @@ export default function Parallels(c: ToolCtx) {
       .filter((col) => col.verses)
       .map((col) => {
         const trName = ALL.find((t) => t.id === col.tr)?.name ?? col.tr
-        return `> **${refTitle(col.ref)}** · ${trName}\n` + col.verses!.map((v) => `> **${v.verse}** ${v.text}`).join('\n')
+        return `> **${refTitle(col.ref, col.verses)}** · ${trName}\n` + col.verses!.map((v) => `> **${v.verse}** ${v.text}`).join('\n')
       })
       .join('\n\n')
     if (md) void c.append(c.note, '\n' + md + '\n').then(() => c.say('Уривки додано в нотатку', c.note!))

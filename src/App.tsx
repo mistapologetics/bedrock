@@ -54,12 +54,12 @@ import { findTasks, reminderText, toggleTask, type Task } from './tasks'
 import { GLOSSARY_FILE, parseGlossary } from './glossary'
 import { exportZip } from './exporter'
 import { EditorBar, HistorySheet, ReminderSheet, TrashSheet } from './Extras'
-import { Properties, TableSheet } from './Props'
+import { Properties, TableSheet, TagRow } from './Props'
 import { BibleCard } from './BibleCard'
 import { TRANSLATIONS, type Ref, type TranslationId } from './bible'
 import type { EditorApi, Embed } from './NoteEditor'
 import { baseName, canOpenFolders, DEFAULT_IDB, dirName, forgetVault, freeName, IdbVault, join, lastVault, listIdbVaults, newIdbVault, openIdb, pickFolder, rememberVault, reopenFolder, type Entry, type IdbInfo, type Vault } from './vault'
-import { setProp, splitFrontmatter, stringifyFrontmatter, type Prop } from './md'
+import { setProp, splitFrontmatter, stringifyFrontmatter, withoutTag, withTags, type Prop } from './md'
 import { CANVAS_EXT, DRAW_EXT, headings, isCanvas, isDrawing, isNote, linksTo, NOTE_EXT, outgoing, renameLinks, resolve, snippet, stem, tags } from './md'
 import { fill, STARTER_FOLDERS, TEMPLATES, WELCOME, type Template } from './templates'
 import { forgetLegacyColors, layerOf, legacyColors, mineralOf, mineralStyle, MINERALS, setColors, type Mineral } from './strata'
@@ -156,6 +156,8 @@ export default function App() {
   const [status, setStatus] = useState<'saved' | 'saving' | 'error'>('saved')
   const [recent, setRecent] = useState<string[]>([])
   const [pinned, setPinned] = useStored('bedrock.pin', false)
+  // прикріплену панель можна тимчасово сховати — вона лишається прикріпленою й повертається на місце
+  const [sideHidden, setSideHidden] = useStored('bedrock.side-hidden', false)
   const [focus, setFocus] = useState(false)
   useEffect(() => {
     const t = setTimeout(() => void loadEditor(), 1200)
@@ -288,6 +290,13 @@ export default function App() {
   const noteChange = (md: string) => {
     bodyRef.current = md
     change(fmRaw.current + md)
+  }
+  const addTags = (list: string[]) => propsChange(withTags(props, list))
+  // прибрати тег: і з властивості, і з тексту (посеред речення зникає лише «#», слово лишається)
+  const removeTag = (tag: string) => {
+    const next = withoutTag(props, tag)
+    if (next !== props) propsChange(next)
+    editor?.removeTag(tag)
   }
   const propsChange = (next: Prop[]) => {
     setProps(next)
@@ -1014,7 +1023,10 @@ export default function App() {
 
   const here = current ? dirName(current) : ''
   const newHere = (dir = here, template?: Template, kind?: Kind) => setPanel({ type: 'create', dir, template, kind })
-  const openNav = () => (wide && pinned ? setPinned(false) : setPanel({ type: 'nav' }))
+  /** Показати пласти (прикріплена панель лишається прикріпленою). */
+  const showNav = () => (wide && pinned ? (setSideHidden(false), setFocus(false)) : setPanel({ type: 'nav' }))
+  /** Кнопка «Пласти» й Ctrl+\: прикріплену панель сховати чи повернути. Відкріпити — лише значком у самій панелі. */
+  const openNav = () => (wide && pinned ? setSideHidden((h) => !h) : setPanel({ type: 'nav' }))
   const toggleFocus = () => setFocus((f) => !f)
 
   // ---------- Клавіші й «пишу — сховай панель» ----------
@@ -1077,7 +1089,7 @@ export default function App() {
   const outline = useMemo(() => headings(noteText), [noteText])
   const outLinks = useMemo(() => outgoing(noteText), [noteText])
   const noteTags = useMemo(() => tags(noteText), [noteText])
-  const wordCount = useMemo(() => words(noteText), [noteText])
+  const wordCount = useMemo(() => words(splitFrontmatter(noteText).body), [noteText])
   const backlinks = useMemo(() => (current ? [...index].filter(([p, t]) => p !== current && linksTo(t, stem(current))).map(([p]) => p) : []), [index, current])
 
   const tasks = useMemo(() => findTasks(index), [index])
@@ -1415,7 +1427,7 @@ export default function App() {
 
   const curMineral: Mineral = current ? mineralOf(current) : 'ochre'
   const crumbs = current ? dirName(current).split('/').filter(Boolean) : []
-  const showPinned = wide && pinned && !focus
+  const showPinned = wide && pinned && !sideHidden && !focus
   const itemPanel = panel?.type === 'item' ? panel : null
   const movePanel = panel?.type === 'move' ? panel : null
 
@@ -1430,7 +1442,7 @@ export default function App() {
       onNewLayer={() => newHere('', undefined, 'folder')}
       onMenu={(path, isDir) => setPanel({ type: 'item', path, isDir })}
       onMove={(from, dir) => move(from, join(dir, baseName(from)))}
-      onPin={() => (setPinned(!pinned), setPanel(null))}
+      onPin={() => (setPinned(!pinned), setSideHidden(false), setPanel(null))}
       pinnedNotes={settings.pinned}
       onPinNote={togglePin}
       onDelete={remove}
@@ -1505,7 +1517,7 @@ export default function App() {
           )}
           {current ? (
             <span className={`crumb-wrap ${wide ? 'fixed' : ''}`}>
-              <button className="crumb" onClick={openNav} title={wide ? `${current}
+              <button className="crumb" onClick={() => (revealInNav(current), showNav())} title={wide ? `${current}
 Пласти й папки` : 'Пласти й папки'}>
                 <i />
                 <span className="crumb-text">{crumbs.length ? crumbs.join(' / ') : 'Корінь сейфу'}</span>
@@ -1520,7 +1532,7 @@ export default function App() {
               </button>
             </span>
           ) : (
-            <button className="brand" onClick={openNav} title="Пласти й папки">
+            <button className="brand" onClick={showNav} title="Пласти й папки">
               <Logo size={22} />
               <span>{vault.name}</span>
             </button>
@@ -1595,11 +1607,7 @@ export default function App() {
                 <div className="doc-meta">
                   <span>{wordCount ? `${wordCount} слів` : 'Порожня'}</span>
                   {wordCount > 150 && <span>~{Math.round(wordCount / 180) || 1} хв</span>}
-                  {noteTags.map((t) => (
-                    <button key={t} className="tag" onClick={() => setPanel({ type: 'search', q: '#' + t })}>
-                      #{t}
-                    </button>
-                  ))}
+                  <TagRow tags={noteTags} readOnly={readOnly} onOpen={(t) => setPanel({ type: 'search', q: '#' + t })} onAdd={addTags} onRemove={removeTag} />
                 </div>
               </div>
               {readOnly && <p className="readonly-note">Спільний сейф: ви можете лише читати. Зміни тут не підуть іншим.</p>}
@@ -1692,7 +1700,7 @@ export default function App() {
               onOpen={openFile}
               onSearch={(q) => setPanel({ type: 'search', q })}
               onNew={(dir, t) => newHere(dir, t)}
-              onLayer={(d) => (revealInNav(d + '/x'), openNav())}
+              onLayer={(d) => (revealInNav(d + '/x'), showNav())}
               onStarter={createStarter}
               onCapture={capture}
               pinned={settings.pinned}
@@ -1828,7 +1836,7 @@ export default function App() {
           {navPanel}
         </Sheet>
       )}
-      {panel?.type === 'search' && <Search files={files} dirs={dirs} onDir={(d) => (revealInNav(d + '/x'), openNav())} index={index} recent={recent} commands={commands} initial={panel.q} onOpen={openFile} onCreate={(name) => createNote(here, name, TEMPLATES[0])} onClose={close} ocr={modOn('ocr') && vault ? (q) => import('./ocr').then((m) => m.searchOcr(vault.name, q)) : undefined} />}
+      {panel?.type === 'search' && <Search files={files} dirs={dirs} onDir={(d) => (revealInNav(d + '/x'), showNav())} index={index} recent={recent} commands={commands} initial={panel.q} onOpen={openFile} onCreate={(name) => createNote(here, name, TEMPLATES[0])} onClose={close} ocr={modOn('ocr') && vault ? (q) => import('./ocr').then((m) => m.searchOcr(vault.name, q)) : undefined} />}
       {panel?.type === 'create' && <CreateSheet dirs={dirs} dir={panel.dir} kind={panel.kind} template={panel.template} onCreate={create} onClose={close} />}
       {panel?.type === 'name' && <NameDialog {...panel} onClose={close} />}
       {panel?.type === 'links' && current && (

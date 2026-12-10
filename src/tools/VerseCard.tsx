@@ -1,4 +1,4 @@
-// Картки з віршем: красива картинка з текстом і посиланням — щоб поділитися чи вставити в нотатку.
+// Картки з біблійним текстом: красива картинка з текстом і посиланням — щоб поділитися чи вставити в нотатку.
 import { useEffect, useRef, useState } from 'react'
 import { Download, ImagePlus, Share2 } from 'lucide-react'
 import { findRefs, refTitle, TRANSLATIONS, verses } from '../bible'
@@ -81,13 +81,15 @@ export default function VerseCard(c: ToolCtx) {
 
   const load = async (trId = tr) => {
     setErr('')
-    const ref = findRefs(q.includes(':') ? q : '')[0]?.ref
+    const ref = findRefs(q, true)[0]?.ref
     if (!ref) return setErr('Введіть посилання, наприклад «Ів 3:16» або «Пс 23:1-3».')
     setBusy(true)
     try {
       const vs = await verses(trId, ref)
-      setText(vs.map((v) => v.text).join(' '))
-      setCap(`${refTitle(ref)} · ${TRANSLATIONS.find((t) => t.id === trId)?.name ?? ''}`)
+      const joined = vs.map((v) => v.text).join(' ')
+      if (joined.length > 900) return setErr('Для картки це забагато тексту — візьміть кілька, наприклад «Ів 1:1-5».')
+      setText(joined)
+      setCap(`${refTitle(ref, vs)} · ${TRANSLATIONS.find((t) => t.id === trId)?.name ?? ''}`)
     } catch (e) {
       setErr((e as Error).message)
     } finally {

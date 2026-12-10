@@ -158,6 +158,8 @@ export type EditorApi = {
   focus(): void
   /** Вставити ![[name]] окремим рядком і порожній рядок під ним — курсор там, щоб писати далі */
   embedBlock(name: string): void
+  /** Прибрати #тег із тексту: окремий — повністю, посеред речення — лише «#» */
+  removeTag(tag: string): void
   /** Перемалювати вбудований ![[…]] після того, як файл змінився */
   refreshEmbed(name: string): void
 }
@@ -569,6 +571,29 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
         const tr = state.tr.replaceWith(at[0], at[1], [first, para.create()])
         tr.setSelection(TextSelection.near(tr.doc.resolve(at[0] + first.nodeSize + 1)))
         v.dispatch(tr.scrollIntoView())
+      },
+      removeTag: (tag) => {
+        const v = view()
+        const re = new RegExp(`(^|\\s)#${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_/-])`, 'giu')
+        const cuts: [number, number][] = []
+        v.state.doc.descendants((node, pos) => {
+          if (node.type.spec.code) return false
+          if (!node.isTextblock) return true
+          const text = node.textBetween(0, node.content.size, '\n', '\ufffc')
+          const onlyTags = !text.replace(/#[\p{L}\p{N}_/-]+/gu, '').replace(/[\s,;.|·\ufffc]/g, '')
+          for (const m of text.matchAll(re)) {
+            const hash = pos + 1 + m.index! + m[1].length
+            let end = m.index! + m[0].length
+            // тег на початку рядка забираємо разом із пробілом після нього — інакше лишиться відступ
+            if (!m[1]) while (text[end] === ' ') end++
+            cuts.push(onlyTags ? [hash - m[1].length, pos + 1 + end] : [hash, hash + 1])
+          }
+          return false
+        })
+        if (!cuts.length) return
+        const tr = v.state.tr
+        for (const [a, b] of cuts.reverse()) tr.delete(a, b)
+        v.dispatch(tr)
       },
       refreshEmbed: (name) => {
         shown.delete(name)

@@ -276,7 +276,7 @@ export default function BibleSide(c: ToolCtx) {
             </button>
             <span>
               «{found.q}» · {TRANSLATIONS.find((t) => t.id === found.tr)?.name ?? found.tr}
-              {!found.busy && !found.err && <span className="faint"> — віршів: {found.list.length}</span>}
+              {!found.busy && !found.err && <span className="faint"> — текстів: {found.list.length}</span>}
             </span>
           </div>
           {found.err && <p className="error">{found.err}</p>}
@@ -310,7 +310,7 @@ export default function BibleSide(c: ToolCtx) {
           {!rightOk && <p className="hint small">{right === 'TR' ? 'Грецький текст є лише для Нового Заповіту.' : 'Гебрейський текст є лише для Старого Заповіту.'}</p>}
           {rows.map((r) => (
             <div key={r.verse} id={'bv-' + r.verse} className={`bside-row ${picked.has(r.verse) ? 'on' : ''} ${hl === r.verse ? 'hl' : ''}`}>
-              <button className="bside-n" title="Позначити вірш" onClick={() => togglePick(r.verse)}>
+              <button className="bside-n" title="Позначити текст" onClick={() => togglePick(r.verse)}>
                 {r.verse}
               </button>
               <p className="bside-l">{r.left}</p>
@@ -335,7 +335,7 @@ export default function BibleSide(c: ToolCtx) {
       )}
       {picked.size > 0 && (
         <div className="bside-bar">
-          <span>Позначено віршів: {picked.size}</span>
+          <span>Позначено текстів: {picked.size}</span>
           <button className="btn primary" onClick={insertPicked}>
             <CornerDownLeft size={15} /> У нотатку
           </button>

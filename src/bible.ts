@@ -89,17 +89,28 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const names = [...new Set(BOOKS.flatMap((b) => b[2]))]
   .sort((a, b) => b.length - a.length)
   .map((n) => esc(n).replace(/^(\d)\\? ?/, '$1\\s?').replace(/ /g, '\\s'))
-const REF = new RegExp(`(?<![\\p{L}\\p{N}])(${names.join('|')})\\.?\\s?(\\d{1,3}):(\\d{1,3})(?:\\s?[-–]\\s?(\\d{1,3}))?((?:,\\s?\\d{1,3}(?:[-–]\\d{1,3})?)*)(?![\\p{N}])`, 'gu')
+const REF = new RegExp(`(?<![\\p{L}\\p{N}])(${names.join('|')})\\.?\\s?(\\d{1,3})(?::(\\d{1,3})(?:\\s?[-–]\\s?(\\d{1,3}))?((?:,\\s?\\d{1,3}(?:[-–]\\d{1,3})?)*))?(?![\\p{N}])`, 'gu')
 
-export type Ref = { book: number; chapter: number; verses: number[]; label: string }
+/** whole — посилання на цілий розділ («Івана 1») */
+export type Ref = { book: number; chapter: number; verses: number[]; label: string; whole?: boolean }
 
-function toRef(m: RegExpMatchArray): Ref | null {
+// У звичайному тексті «Як 2», «Суд 3» чи «Іван 2» — найчастіше не посилання, тож цілий розділ за такими не вгадуємо
+const VAGUE = new Set(['Як', 'Пл', 'Ог', 'Суд', 'Іван', 'Лука', 'Марко'])
+const NOT_CHAPTER = /^(?::|[.,]\d|\s?[-–]\s?\p{L}|\p{L}|\s?%|\s(?:січня|лютого|березня|квітня|травня|червня|липня|серпня|вересня|жовтня|листопада|грудня|(?:год(?:ин[аиіу]?)?|раз(?:и|ів|у)?|рок(?:ів|и|у))(?!\p{L})))/iu
+
+function toRef(m: RegExpMatchArray, anyName: boolean): Ref | null {
   const book = byName.get(m[1].replace(/[\s.]/g, '').toLowerCase())
   if (!book) return null
   const chapter = Number(m[2])
+  if (!m[3]) {
+    if (!chapter || chapter > CHAPTERS[book - 1]) return null
+    if (!anyName && (VAGUE.has(m[1]) || NOT_CHAPTER.test(m.input!.slice(m.index! + m[0].length)))) return null
+    return { book, chapter, verses: [], whole: true, label: m[0].trim() }
+  }
   const verses: number[] = []
   const span = (a: number, b: number) => {
-    for (let v = a; v <= Math.min(b, a + 60); v++) verses.push(v)
+    // найдовший розділ — Псалом 119 (176)
+    for (let v = a; v <= Math.min(b, 176); v++) verses.push(v)
   }
   span(Number(m[3]), Number(m[4] ?? m[3]))
   for (const part of (m[5] ?? '').split(',').filter((x) => x.trim())) {
@@ -110,18 +121,20 @@ function toRef(m: RegExpMatchArray): Ref | null {
 }
 
 /** Усі біблійні посилання в рядку тексту (з позиціями — для підсвічування). */
-export function findRefs(text: string) {
+export function findRefs(text: string, anyName = false) {
   const out: { index: number; length: number; ref: Ref }[] = []
-  if (!/\d:\d/.test(text)) return out
+  if (!/\d/.test(text)) return out
   for (const m of text.matchAll(REF)) {
-    const ref = toRef(m)
+    const ref = toRef(m, anyName)
     if (ref) out.push({ index: m.index!, length: m[0].length, ref })
   }
   return out
 }
 
-export const refTitle = (r: Ref) => {
-  const v = r.verses
+/** Назва посилання. found — що справді є в розділі (щоб «1:1-70» не обіцяло більше, ніж там текстів). */
+export const refTitle = (r: Ref, found?: { verse: number }[]) => {
+  if (r.whole) return `${bookName(r.book)} ${r.chapter}`
+  const v = found?.length ? found.map((x) => x.verse) : r.verses
   const ranges: string[] = []
   for (let i = 0; i < v.length; i++) {
     let j = i
@@ -157,8 +170,8 @@ export async function chapter(tr: string, book: number, ch: number): Promise<Ver
 export async function verses(tr: string, r: Ref) {
   const all = await chapter(tr, r.book, r.chapter)
   const want = new Set(r.verses)
-  const found = all.filter((v) => want.has(v.verse))
-  if (!found.length) throw new Error('Таких віршів у розділі немає.')
+  const found = r.whole ? all : all.filter((v) => want.has(v.verse))
+  if (!found.length) throw new Error('Таких текстів у розділі немає.')
   return found
 }
 

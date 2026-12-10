@@ -107,7 +107,13 @@ export function splitFrontmatter(md: string): { props: Prop[]; body: string; raw
   const m = FM.exec(md)
   if (!m) return { props: [], body: md, raw: '' }
   const props: Prop[] = []
+  const loose: string[] = []
   for (const line of m[1].split(/\r?\n/)) {
+    // «#Бог #Біблія» без назви властивості (так виходило, коли теги вписували в поле «Властивість») — це теги
+    if (/^(?:#[\p{L}\p{N}_/-]+[ \t,]*)+:?\s*$/u.test(line)) {
+      loose.push(...line.replace(/:\s*$/, '').split(/[\s,#]+/).filter(Boolean))
+      continue
+    }
     const item = /^\s+-\s*(.*)$/.exec(line)
     if (item && props.length) {
       const last = props[props.length - 1]
@@ -125,7 +131,32 @@ export function splitFrontmatter(md: string): { props: Prop[]; body: string; raw
     } else value = unquote(value)
     props.push({ key: kv[1].trim(), value, list })
   }
-  return { props, body: md.slice(m[0].length), raw: m[0] }
+  return { props: loose.length ? withTags(props, loose) : props, body: md.slice(m[0].length), raw: m[0] }
+}
+
+const TAG_KEY = /^(tags|теги)$/i
+const tagList = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean)
+
+/** Додати теги у властивість tags (чи «теги», якщо така вже є). */
+export function withTags(props: Prop[], add: string[]): Prop[] {
+  const i = props.findIndex((p) => TAG_KEY.test(p.key))
+  const have = i >= 0 ? tagList(props[i].value) : []
+  const all = [...have, ...add.filter((t) => !have.some((h) => h.replace(/^#/, '').toLowerCase() === t.toLowerCase()))]
+  const next: Prop = { key: i >= 0 ? props[i].key : 'tags', value: all.join(', '), list: true }
+  return i >= 0 ? props.map((p, j) => (j === i ? next : p)) : [...props, next]
+}
+
+/** Прибрати тег із властивості; той самий масив — якщо там його не було. */
+export function withoutTag(props: Prop[], tag: string): Prop[] {
+  let hit = false
+  const next = props.flatMap((p) => {
+    if (!TAG_KEY.test(p.key)) return [p]
+    const left = tagList(p.value).filter((t) => t.replace(/^#/, '').toLowerCase() !== tag.toLowerCase())
+    if (left.length === tagList(p.value).length) return [p]
+    hit = true
+    return left.length ? [{ ...p, value: left.join(', ') }] : []
+  })
+  return hit ? next : props
 }
 
 const quote = (v: string) => (/^[\s\-?:,[\]{}#&*!|>'"%@`]|: |\s#|^\d{4}-\d\d-\d\d\D|^(true|false|null|yes|no)$/i.test(v) || v !== v.trim() ? `"${v.replace(/"/g, '\\"')}"` : v)

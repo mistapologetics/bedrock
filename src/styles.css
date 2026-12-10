@@ -635,6 +635,59 @@ code {
   --color-primary: var(--m);
 }
 
+/* Теги під назвою */
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+}
+.tag-x {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0.6;
+}
+.tag-x:hover {
+  opacity: 1;
+  background: var(--line);
+}
+.tag-add {
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 1px 10px;
+  cursor: pointer;
+}
+.tag-input {
+  width: 130px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 2px 10px;
+  outline: none;
+}
+@media (pointer: coarse) {
+  .tag-x {
+    width: 28px;
+    height: 28px;
+  }
+  .tag-input {
+    font-size: 16px;
+  }
+}
+
 /* Схема поверх нотатки */
 .draw-sheet {
   position: fixed;

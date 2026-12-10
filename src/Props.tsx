@@ -1,11 +1,53 @@
 // Властивості нотатки (поля вгорі) і вигляд папки таблицею — як бази в Notion, але у звичайних .md-файлах.
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Columns3, Filter, Plus, Rows3, X } from 'lucide-react'
-import { splitFrontmatter, stem, type Prop } from './md'
+import { splitFrontmatter, stem, withTags, type Prop } from './md'
 import { mineralOf, mineralStyle } from './strata'
 import { Sheet } from './ui'
 
 // ---------- Поля вгорі нотатки ----------
+
+/** Теги під назвою нотатки: натиснути — знайти, «×» — прибрати, «+ тег» — додати. */
+export function TagRow({ tags, readOnly, onOpen, onAdd, onRemove }: { tags: string[]; readOnly: boolean; onOpen(t: string): void; onAdd(list: string[]): void; onRemove(t: string): void }) {
+  const [adding, setAdding] = useState(false)
+  const add = (v: string) => {
+    setAdding(false)
+    const have = new Set(tags.map((t) => t.toLowerCase()))
+    const list = v.split(/[\s,#]+/).filter((t) => t && !have.has(t.toLowerCase()))
+    if (list.length) onAdd(list)
+  }
+  return (
+    <>
+      {tags.map((t) => (
+        <span key={t} className="tag-chip">
+          <button className="tag" onClick={() => onOpen(t)}>
+            #{t}
+          </button>
+          {!readOnly && (
+            <button className="tag-x" aria-label={`Прибрати тег ${t}`} title="Прибрати тег" onClick={() => onRemove(t)}>
+              <X size={12} />
+            </button>
+          )}
+        </span>
+      ))}
+      {!readOnly &&
+        (adding ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              add(new FormData(e.currentTarget).get('t') as string)
+            }}
+          >
+            <input name="t" className="tag-input" autoFocus placeholder="назва тегу" aria-label="Новий тег" onBlur={(e) => add(e.target.value)} />
+          </form>
+        ) : (
+          <button className="tag-add" onClick={() => setAdding(true)}>
+            + тег
+          </button>
+        ))}
+    </>
+  )
+}
 
 export function Properties({ props, onChange, suggest }: { props: Prop[]; onChange(p: Prop[]): void; suggest: string[] }) {
   const [adding, setAdding] = useState(false)
@@ -13,6 +55,8 @@ export function Properties({ props, onChange, suggest }: { props: Prop[]; onChan
   const free = suggest.filter((k) => !props.some((p) => p.key === k)).slice(0, 6)
   const add = (key: string) => {
     setAdding(false)
+    // «#Бог #Біблія» у полі назви — це теги, а не властивість із такою назвою
+    if (key.trim().startsWith('#')) return onChange(withTags(props, key.split(/[\s,#]+/).filter(Boolean)))
     if (key.trim() && !props.some((p) => p.key === key.trim())) onChange([...props, { key: key.trim(), value: '' }])
   }
   if (!props.length && !adding)

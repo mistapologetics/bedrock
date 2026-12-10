@@ -15,10 +15,10 @@ const WPM = 120 // слів за хвилину живої мови
 
 async function quote(tr: string, raw: string) {
   const out: string[] = []
-  for (const { ref } of findRefs(raw.replace(/;/g, ' ; ')).slice(0, 6)) {
+  for (const { ref } of findRefs(raw.replace(/;/g, ' ; '), true).slice(0, 6)) {
     try {
       const vs = await verses(tr, ref)
-      out.push(`> ${vs.map((v) => (vs.length > 1 ? `${v.verse} ` : '') + v.text).join(' ')}\n> — *${refTitle(ref)}*`)
+      out.push(`> ${vs.map((v) => (vs.length > 1 ? `${v.verse} ` : '') + v.text).join(' ')}\n> — *${refTitle(ref, vs)}*`)
     } catch {
       out.push(`> *${refTitle(ref)}*`)
     }
@@ -42,7 +42,7 @@ export default function Sermon(c: ToolCtx) {
       return { ...x, points: ps }
     })
   const words = [d.intro, d.idea, d.illus, d.call, ...d.points.flatMap((p) => [p.title, p.text])].join(' ').split(/\s+/).filter(Boolean).length
-  const textRefs = findRefs(d.text.replace(/;/g, ' ; '))
+  const textRefs = findRefs(d.text.replace(/;/g, ' ; '), true)
   const trName = TRANSLATIONS.find((t) => t.id === c.bibleTr)?.name ?? c.bibleTr
 
   const create = async () => {
@@ -108,7 +108,7 @@ export default function Sermon(c: ToolCtx) {
         <label>
           <span>Основний текст</span>
           <input className="input" value={d.text} onChange={(e) => up({ text: e.target.value })} placeholder="Тит 2:11-14" />
-          {!!d.text.trim() && <small className={textRefs.length ? 'faint' : 'error'}>{textRefs.length ? textRefs.map((r) => refTitle(r.ref)).join('; ') + ` — вірші підставляться (${trName})` : 'Не розпізнано посилання'}</small>}
+          {!!d.text.trim() && <small className={textRefs.length ? 'faint' : 'error'}>{textRefs.length ? textRefs.map((r) => refTitle(r.ref)).join('; ') + ` — тексти підставляться (${trName})` : 'Не розпізнано посилання'}</small>}
         </label>
         <label>
           <span>Дата</span>
@@ -134,7 +134,7 @@ export default function Sermon(c: ToolCtx) {
             <legend>Пункт {i + 1}</legend>
             <div className="tool-bar">
               <input className="input grow" value={p.title} onChange={(e) => upPoint(i, { title: e.target.value })} placeholder="Назва пункту" />
-              <input className="input" value={p.refs} onChange={(e) => upPoint(i, { refs: e.target.value })} placeholder="Вірші: Еф 2:8-9" />
+              <input className="input" value={p.refs} onChange={(e) => upPoint(i, { refs: e.target.value })} placeholder="Тексти: Еф 2:8-9" />
               <button className="icon" title="Вище" onClick={() => move(i, -1)} disabled={!i}>
                 <ArrowUp size={16} />
               </button>
@@ -164,13 +164,13 @@ export default function Sermon(c: ToolCtx) {
 
       <div className="sermon-foot">
         <span className="faint small">
-          <Clock size={14} /> {words} слів · ≈ {Math.max(0, Math.round(words / WPM))} хв мови без читання віршів
+          <Clock size={14} /> {words} слів · ≈ {Math.max(0, Math.round(words / WPM))} хв мови без читання текстів
         </span>
         <button className="btn ghost" onClick={() => confirm('Очистити форму?') && setD(empty())}>
           Очистити
         </button>
         <button className="btn primary" onClick={() => void create()} disabled={busy || !d.theme.trim()}>
-          {busy ? <BookOpen size={16} /> : <FilePlus size={16} />} {busy ? 'Підставляю вірші…' : 'Створити нотатку'}
+          {busy ? <BookOpen size={16} /> : <FilePlus size={16} />} {busy ? 'Підставляю тексти…' : 'Створити нотатку'}
         </button>
       </div>
       <p className="hint small">Нотатка ляже в папку «{DIR}». Відкрийте її в «Суфлері» — і проповідь буде великим шрифтом із таймером.</p>
