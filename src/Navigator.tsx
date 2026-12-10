@@ -82,7 +82,7 @@ export function Navigator(p: Props) {
           onDragStart={(ev) => ev.dataTransfer.setData('bedrock/path', e.path)}
           {...(isDir ? dropProps(e.path) : {})}
         >
-          <button className="nrow-main" onClick={() => (isDir ? toggle(e.path) : p.onOpen(e.path))} title={e.path}>
+          <button className="nrow-main" data-open={isDir ? undefined : e.path} onClick={() => (isDir ? toggle(e.path) : p.onOpen(e.path))} title={e.path}>
             {isDir ? <ChevronRight size={14} className={`chev ${isOpen ? 'open' : ''}`} /> : isDrawing(e.path) ? <PenTool size={15} className="ficon" /> : isCanvas(e.path) ? <LayoutDashboard size={15} className="ficon" /> : isImage(e.path) ? <Image size={15} className="ficon" /> : <FileText size={15} className="ficon" />}
             {isDir && <Folder size={15} className="ficon tinted" />}
             <span className="nrow-name">{isDir ? e.name : stem(e.name)}</span>

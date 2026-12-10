@@ -19,7 +19,8 @@ import { foldPlugin, resizeHandles } from './fold'
 type Props = {
   initial: string
   onChange(md: string): void
-  onOpenLink(name: string): void
+  /** asNew — відкрити в новій вкладці (колесико миші) */
+  onOpenLink(name: string, asNew?: boolean): void
   onCaretLink?(name: string | null): void
   /** Зберегти вибране фото у сейфі й повернути шлях для посилання. */
   onUpload?(file: File): Promise<string>
@@ -664,11 +665,12 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     live.current = { crepe, ready }
 
     const click = (e: MouseEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return
+      const middle = e.button === 1
+      if (!(e.ctrlKey || e.metaKey || middle)) return
       const name = linkAt(e.clientX, e.clientY)
       if (name) {
         e.preventDefault()
-        cb.current.onOpenLink(name)
+        cb.current.onOpenLink(name, middle)
       }
     }
     const hover = (e: MouseEvent) => root.classList.toggle('link-hover', (e.ctrlKey || e.metaKey) && !!linkAt(e.clientX, e.clientY))

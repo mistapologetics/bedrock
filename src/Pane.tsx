@@ -18,7 +18,7 @@ type Props = {
   glossary?: Term[]
   readOnly: boolean
   resolveUrl(url: string): Promise<string> | string
-  onOpenLink(name: string): void
+  onOpenLink(name: string, asNew?: boolean): void
   onSave(path: string, text: string): Promise<void>
   onSwap(): void
   onClose(): void

@@ -49,7 +49,7 @@ export function Home(p: Props) {
       left={{ label: 'У кошик', icon: <Trash2 size={18} />, run: () => p.onDelete(f) }}
       right={{ label: isPinned ? 'Відкріпити' : 'Закріпити', icon: isPinned ? <PinOff size={18} /> : <Pin size={18} />, run: () => p.onPin(f) }}
     >
-      <button className="list-row" style={mineralStyle(mineralOf(f))} onClick={() => p.onOpen(f)}>
+      <button className="list-row" data-open={f} style={mineralStyle(mineralOf(f))} onClick={() => p.onOpen(f)}>
         <i />
         <span className="list-name">{stem(f)}</span>
         {isPinned && <Pin size={13} className="list-pin" />}
@@ -62,7 +62,7 @@ export function Home(p: Props) {
       <button className="task-check" aria-label="Виконано" onClick={() => p.onToggleTask(t)}>
         <Check size={14} />
       </button>
-      <button className="task-main" onClick={() => p.onOpen(t.path)}>
+      <button className="task-main" data-open={t.path} onClick={() => p.onOpen(t.path)}>
         <span className="task-text">{t.text}</span>
         <span className="task-when">
           {t.time && <Bell size={12} />} {whenText(t)} · {stem(t.path)}
@@ -157,7 +157,7 @@ export function Home(p: Props) {
                 </button>
                 <div className="core-notes">
                   {inside.slice(0, 3).map((f) => (
-                    <button key={f} onClick={() => p.onOpen(f)}>
+                    <button key={f} data-open={f} onClick={() => p.onOpen(f)}>
                       {stem(f)}
                     </button>
                   ))}

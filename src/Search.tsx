@@ -24,7 +24,7 @@ function fuzzy(name: string, s: string) {
   return score / n.length
 }
 
-type Row = { key: string; group: string; label: string; hint?: string; icon: React.ReactNode; keys?: string; style?: React.CSSProperties; run(): void }
+type Row = { key: string; group: string; label: string; hint?: string; icon: React.ReactNode; keys?: string; style?: React.CSSProperties; path?: string; run(): void }
 
 type Props = {
   files: string[]
@@ -62,6 +62,7 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
       hint,
       icon: isDrawing(p) ? <PenTool size={17} /> : isCanvas(p) ? <LayoutDashboard size={17} /> : <FileText size={17} />,
       style: mineralStyle(mineralOf(p)),
+      path: p,
       run: () => onOpen(p),
     })
     const cmdRow = (c: Command): Row => ({ key: 'cmd:' + c.id, group: c.group ?? 'Дії', label: c.label, hint: c.hint, icon: c.icon, keys: c.keys, run: c.run })
@@ -151,7 +152,7 @@ export function Search({ files, dirs, onDir, index, recent, commands, initial = 
         {rows.map((r, i) => (
           <div key={r.key}>
             {(i === 0 || rows[i - 1].group !== r.group) && <div className="results-group">{r.group}</div>}
-            <button className={`result ${i === sel ? 'on' : ''}`} style={r.style} onMouseMove={() => setSel(i)} onClick={() => pick(r)}>
+            <button className={`result ${i === sel ? 'on' : ''}`} data-open={r.path} style={r.style} onMouseMove={() => setSel(i)} onClick={() => pick(r)}>
               <span className="result-icon">{r.icon}</span>
               <span className="result-text">
                 <span className="result-label">{r.label}</span>

@@ -472,11 +472,7 @@ code {
   background: var(--surface-2);
   color: var(--text);
 }
-.crumb i {
-  width: 9px;
-  height: 9px;
-  border-radius: 3px;
-  background: var(--m);
+.crumb .logo {
   flex: none;
 }
 .brand {
@@ -3152,43 +3148,53 @@ code {
 }
 
 /* ---------- Вкладки ---------- */
+/* Без спільної «капсули»: кожна вкладка — окрема м'яка плашка, активна підфарбована кольором свого пласту */
 .tabs {
   display: flex;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
   flex: 0 1 auto;
   overflow-x: auto;
   scrollbar-width: none;
-  margin-left: 6px;
-  padding: 3px;
-  border-radius: 99px;
-  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  margin-left: 8px;
+  padding: 2px 0;
 }
 .tab {
   display: inline-flex;
   align-items: center;
-  flex: none;
-  max-width: 200px;
-  border-radius: 99px;
+  flex: 0 1 auto;
+  min-width: 96px;
+  max-width: 210px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 5%, var(--bg));
   color: var(--muted);
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 .tab:hover {
+  background: color-mix(in srgb, var(--text) 9%, var(--bg));
   color: var(--text);
 }
 .tab.on {
-  background: var(--raise);
+  background: color-mix(in srgb, var(--m) 13%, var(--bg));
+  border-color: color-mix(in srgb, var(--m) 32%, transparent);
   color: var(--text);
-  box-shadow: var(--shadow);
 }
 .tab-name {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  flex: 1;
+  gap: 8px;
   min-width: 0;
-  padding: 5px 4px 5px 11px;
+  height: 100%;
+  padding: 0 4px 0 11px;
   font: 600 12.5px var(--ui);
   white-space: nowrap;
+}
+.tab-name span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3198,17 +3204,23 @@ code {
   flex: none;
   border-radius: 50%;
   background: var(--m);
+  opacity: 0.55;
+}
+.tab.on .tab-name i {
+  opacity: 1;
 }
 .tab.beside .tab-name i {
+  opacity: 1;
   box-shadow: 0 0 0 2px var(--m-soft);
 }
 .tab-x {
   display: grid;
   place-items: center;
+  flex: none;
   width: 20px;
   height: 20px;
-  margin-right: 3px;
-  border-radius: 50%;
+  margin-right: 4px;
+  border-radius: 6px;
   color: var(--faint);
   opacity: 0;
   transition: opacity 0.15s;
@@ -3218,8 +3230,44 @@ code {
   opacity: 1;
 }
 .tab-x:hover {
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
   color: var(--text);
+}
+
+/* ---------- Порожня вкладка ---------- */
+.newtab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 8vh 20px 140px;
+  text-align: center;
+}
+.newtab h2 {
+  margin: 0;
+}
+.newtab p {
+  margin: 0;
+  max-width: 440px;
+}
+.newtab-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.newtab-acts .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.newtab-recent {
+  align-self: stretch;
+  margin-top: 18px;
+  text-align: left;
 }
 
 /* ---------- Нотатка поруч ---------- */
@@ -4835,18 +4883,14 @@ textarea.input {
   display: grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  color: var(--faint);
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  color: var(--muted);
 }
 .tab-add:hover {
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--text) 8%, var(--bg));
   color: var(--text);
-}
-.tab-add.on {
-  background: var(--m, var(--accent));
-  color: var(--bg);
 }
 
 /* ---------- Виділення кольором ---------- */

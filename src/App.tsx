@@ -55,6 +55,7 @@ import { GLOSSARY_FILE, parseGlossary } from './glossary'
 import { exportZip } from './exporter'
 import { EditorBar, HistorySheet, ReminderSheet, TrashSheet } from './Extras'
 import { Properties, TableSheet, TagRow } from './Props'
+import { NewTab } from './NewTab'
 import { BibleCard } from './BibleCard'
 import { TRANSLATIONS, type Ref, type TranslationId } from './bible'
 import type { EditorApi, Embed } from './NoteEditor'
@@ -134,6 +135,7 @@ const words = (md: string) => (md.replace(/[#>*_`[\]|-]/g, ' ').match(/[\p{L}\p{
 const pad = (n: number) => String(n).padStart(2, '0')
 const DAILY_DIR = 'Щоденник'
 const NL = String.fromCharCode(10)
+const BLANK = '' // порожня вкладка
 
 export default function App() {
   const theme = useTheme()
@@ -165,7 +167,7 @@ export default function App() {
   }, [])
   // вкладки (відкриті файли) і друга нотатка поруч — лише на широкому екрані
   const [tabs, setTabs] = useState<string[]>([])
-  const [newTab, setNewTab] = useState(false) // «+»: наступна відкрита нотатка стане новою вкладкою, а не замінить поточну
+  const [blank, setBlank] = useState(false) // відкрита порожня вкладка (BLANK у списку вкладок)
   const [split, setSplit] = useState<string | null>(null)
   const [splitRev, setSplitRev] = useState(0)
   const [typing, setTyping] = useState(false)
@@ -325,7 +327,7 @@ export default function App() {
     setTree(t)
     setIndex(idx)
     setRecent((JSON.parse(localStorage.getItem(recentKey(v)) ?? '[]') as string[]).filter((f) => all.includes(f)))
-    setTabs((old) => (old.length ? old : (JSON.parse(localStorage.getItem(`bedrock.tabs:${v.name}`) ?? '[]') as string[])).filter((f) => all.includes(f)))
+    setTabs((old) => (old.length ? old : (JSON.parse(localStorage.getItem(`bedrock.tabs:${v.name}`) ?? '[]') as string[])).filter((f) => (f === BLANK && old.length) || all.includes(f)))
     setSplit((s) => (s && all.includes(s) ? s : null))
     return t
   }
@@ -666,7 +668,8 @@ export default function App() {
 
   // ---------- Файли ----------
 
-  async function openFile(path: string, v = vault) {
+  /** asNew — не замінювати поточну вкладку, а додати поруч (колесико миші). */
+  async function openFile(path: string, v = vault, asNew = false) {
     if (!v) return
     await flush()
     const binary = isImage(path) || isPdf(path) || isAudio(path)
@@ -688,14 +691,19 @@ export default function App() {
     revealInNav(path)
     localStorage.setItem(`bedrock.last:${v.name}`, path)
     if (path === split) setSplit(current && isNote(current) ? current : null)
-    const fresh = newTab
-    setNewTab(false)
+    const fromBlank = blank && !current
+    setBlank(false)
     setTabs((t) => {
-      if (t.includes(path)) return t
-      const at = current ? t.indexOf(current) : -1
-      // за замовчуванням нотатка замінює поточну вкладку; після «+» — додається поруч новою
-      let next = at < 0 ? [...t, path] : fresh ? [...t.slice(0, at + 1), path, ...t.slice(at + 1)] : t.map((x, i) => (i === at ? path : x))
-      while (next.length > 10) next = next.filter((x, i) => i !== next.findIndex((y) => y !== path && y !== current))
+      let next = t
+      if (t.includes(path)) {
+        if (!fromBlank) return t
+        next = t.filter((x) => x !== BLANK)
+      } else {
+        // нотатка замінює поточну (чи порожню) вкладку; asNew — додається поруч
+        const at = fromBlank ? t.indexOf(BLANK) : current ? t.indexOf(current) : -1
+        next = at < 0 ? [...t, path] : asNew && !fromBlank ? [...t.slice(0, at + 1), path, ...t.slice(at + 1)] : t.map((x, i) => (i === at ? path : x))
+        while (next.length > 10) next = next.filter((x, i) => i !== next.findIndex((y) => y !== path && y !== current))
+      }
       localStorage.setItem(`bedrock.tabs:${v.name}`, JSON.stringify(next))
       return next
     })
@@ -745,12 +753,29 @@ export default function App() {
     const next = tabs.filter((t) => t !== path)
     setTabs(next)
     localStorage.setItem(`bedrock.tabs:${vault.name}`, JSON.stringify(next))
-    if (path === current) {
+    if (path === BLANK ? blank && !current : path === current) {
       const neighbour = next[Math.min(i, next.length - 1)]
-      if (neighbour) void openFile(neighbour)
+      if (neighbour === BLANK) void openBlank()
+      else if (neighbour !== undefined) void openFile(neighbour)
       else void goHome()
     }
   }
+
+  /** «+»: порожня вкладка, з якої створити чи відкрити; що відкриєте далі (хоч із панелі збоку) — стане нею. */
+  async function openBlank() {
+    await flush()
+    setTabs((t) => {
+      if (t.includes(BLANK)) return t
+      const at = current ? t.indexOf(current) : -1
+      return at < 0 ? [...t, BLANK] : [...t.slice(0, at + 1), BLANK, ...t.slice(at + 1)]
+    })
+    setCurrent(null)
+    setBlank(true)
+    setPanel(null)
+  }
+
+  // Колесико миші по будь-якій нотатці в списках (елемент із data-open) — відкрити в новій вкладці
+  const middleTarget = (e: React.MouseEvent) => (e.button === 1 ? (e.target as HTMLElement).closest<HTMLElement>('[data-open]')?.dataset.open : undefined)
 
   // Відкрити нотатку в другій половині екрана (на вузькому — просто відкрити)
   function openBeside(path: string) {
@@ -773,6 +798,7 @@ export default function App() {
 
   async function goHome() {
     await flush()
+    setBlank(false)
     setCurrent(null)
     setPanel(null)
     setFocus(false)
@@ -1014,10 +1040,10 @@ export default function App() {
     setTimeout(() => window.print(), 400)
   }
 
-  async function openLink(name: string) {
+  async function openLink(name: string, asNew = false) {
     if (!vault) return
     const found = resolve(name, files)
-    if (found) return openFile(found)
+    if (found) return openFile(found, vault, asNew)
     await createNote(current ? dirName(current) : '', name, TEMPLATES[0])
   }
 
@@ -1025,8 +1051,8 @@ export default function App() {
   const newHere = (dir = here, template?: Template, kind?: Kind) => setPanel({ type: 'create', dir, template, kind })
   /** Показати пласти (прикріплена панель лишається прикріпленою). */
   const showNav = () => (wide && pinned ? (setSideHidden(false), setFocus(false)) : setPanel({ type: 'nav' }))
-  /** Кнопка «Пласти» й Ctrl+\: прикріплену панель сховати чи повернути. Відкріпити — лише значком у самій панелі. */
-  const openNav = () => (wide && pinned ? setSideHidden((h) => !h) : setPanel({ type: 'nav' }))
+  /** Шлях у шапці, кнопка «Пласти» й Ctrl+\: прикріплену панель згорнути чи повернути (прикріпленою). */
+  const openNav = () => (wide && pinned && !sideHidden && !focus ? setSideHidden(true) : showNav())
   const toggleFocus = () => setFocus((f) => !f)
 
   // ---------- Клавіші й «пишу — сховай панель» ----------
@@ -1468,7 +1494,7 @@ export default function App() {
         <h4>Посилаються сюди · {backlinks.length}</h4>
         {backlinks.length ? (
           backlinks.map((p) => (
-            <button key={p} className="backlink" style={mineralStyle(mineralOf(p))} onClick={() => openFile(p)}>
+            <button key={p} data-open={p} className="backlink" style={mineralStyle(mineralOf(p))} onClick={() => openFile(p)}>
               <b>{stem(p)}</b>
               <span>{snippet(index.get(p) ?? '', `[[${stem(current!)}`, 90)}</span>
             </button>
@@ -1484,7 +1510,7 @@ export default function App() {
             {outLinks.map((n) => {
               const f = resolve(n, files)
               return (
-                <button key={n} className={`chip ${f ? '' : 'missing'}`} style={mineralStyle(f ? mineralOf(f) : 'granite')} onClick={() => openLink(n)} title={f ? '' : 'Ще не створено — натисніть, щоб створити'}>
+                <button key={n} data-open={f ?? undefined} className={`chip ${f ? '' : 'missing'}`} style={mineralStyle(f ? mineralOf(f) : 'granite')} onClick={() => openLink(n)} title={f ? '' : 'Ще не створено — натисніть, щоб створити'}>
                   <i /> {n}
                 </button>
               )
@@ -1500,26 +1526,23 @@ export default function App() {
   )
 
   return (
-    <div className={`app ${focus ? 'focus' : ''} ${typing ? 'typing' : ''} ${showPinned ? 'pinned' : ''}`} style={mineralStyle(curMineral)}>
+    <div className={`app ${focus ? 'focus' : ''} ${typing ? 'typing' : ''} ${showPinned ? 'pinned' : ''}`} style={mineralStyle(curMineral)}
+      // preventDefault — щоб браузер не вмикав прокручування колесиком
+      onMouseDown={(e) => middleTarget(e) && e.preventDefault()}
+      onAuxClick={(e) => {
+        const path = middleTarget(e)
+        if (path) (e.preventDefault(), void openFile(path, vault, true))
+      }}
+    >
       {showPinned && <aside className="side">{navPanel}</aside>}
 
       <main className="main">
         <header className="bar">
-          {(
-            <span className="nav-hist">
-              <button className="icon" title="Назад (Alt+←)" aria-label="Назад" disabled={!navBack} onClick={() => void navGo(-1)}>
-                <ChevronLeft size={19} />
-              </button>
-              <button className="icon" title="Вперед (Alt+→)" aria-label="Вперед" disabled={!navFwd} onClick={() => void navGo(1)}>
-                <ChevronRight size={19} />
-              </button>
-            </span>
-          )}
           {current ? (
             <span className={`crumb-wrap ${wide ? 'fixed' : ''}`}>
-              <button className="crumb" onClick={() => (revealInNav(current), showNav())} title={wide ? `${current}
-Пласти й папки` : 'Пласти й папки'}>
-                <i />
+              <button className="crumb" onClick={() => (revealInNav(current), openNav())} title={wide ? `${current}
+${showPinned ? 'Згорнути' : 'Показати'} пласти й папки` : 'Пласти й папки'}>
+                <Logo size={20} />
                 <span className="crumb-text">{crumbs.length ? crumbs.join(' / ') : 'Корінь сейфу'}</span>
               </button>
               <button
@@ -1532,18 +1555,28 @@ export default function App() {
               </button>
             </span>
           ) : (
-            <button className="brand" onClick={showNav} title="Пласти й папки">
+            <button className="brand" onClick={openNav} title="Пласти й папки">
               <Logo size={22} />
               <span>{vault.name}</span>
             </button>
           )}
+          {(
+            <span className="nav-hist">
+              <button className="icon" title="Назад (Alt+←)" aria-label="Назад" disabled={!navBack} onClick={() => void navGo(-1)}>
+                <ChevronLeft size={19} />
+              </button>
+              <button className="icon" title="Вперед (Alt+→)" aria-label="Вперед" disabled={!navFwd} onClick={() => void navGo(1)}>
+                <ChevronRight size={19} />
+              </button>
+            </span>
+          )}
           {wide && !focus && tabs.length > 0 && (
             <nav className="tabs" aria-label="Відкриті файли">
               {tabs.map((t) => (
-                <span key={t} className={`tab ${t === current ? 'on' : ''} ${t === split ? 'beside' : ''}`} style={mineralStyle(mineralOf(t))}>
-                  <button className="tab-name" title={t} onClick={(e) => (e.ctrlKey || e.metaKey ? openBeside(t) : openFile(t))} onAuxClick={(e) => e.button === 1 && closeTab(t)}>
+                <span key={t} className={`tab ${(t === BLANK ? blank && !current : t === current) ? 'on' : ''} ${t === split ? 'beside' : ''}`} style={mineralStyle(mineralOf(t))}>
+                  <button className="tab-name" title={t || 'Нова вкладка'} onClick={(e) => (t === BLANK ? void openBlank() : e.ctrlKey || e.metaKey ? openBeside(t) : void openFile(t))} onAuxClick={(e) => e.button === 1 && closeTab(t)}>
                     <i />
-                    {stem(t)}
+                    <span>{t === BLANK ? 'Нова вкладка' : stem(t)}</span>
                   </button>
                   {isNote(t) && t !== current && t !== split && (
                     <button className="tab-x" title="Відкрити поруч" onClick={() => openBeside(t)}>
@@ -1555,7 +1588,7 @@ export default function App() {
                   </button>
                 </span>
               ))}
-              <button className={`tab-add ${newTab ? 'on' : ''}`} title={newTab ? 'Наступна нотатка відкриється новою вкладкою (натисніть ще раз, щоб скасувати)' : 'Відкрити наступну нотатку в новій вкладці'} aria-pressed={newTab} onClick={() => setNewTab((n) => !n)}>
+              <button className="tab-add" title="Нова вкладка" aria-label="Нова вкладка" onClick={() => void openBlank()}>
                 <Plus size={14} />
               </button>
             </nav>
@@ -1643,7 +1676,7 @@ export default function App() {
                       <h4>Посилаються сюди</h4>
                       <div className="backlinks">
                         {backlinks.map((p) => (
-                          <button key={p} className="backlink" style={mineralStyle(mineralOf(p))} onClick={() => openFile(p)}>
+                          <button key={p} data-open={p} className="backlink" style={mineralStyle(mineralOf(p))} onClick={() => openFile(p)}>
                             <b>{stem(p)}</b>
                             <span>{snippet(index.get(p) ?? '', `[[${stem(current)}`, 90)}</span>
                           </button>
@@ -1658,7 +1691,7 @@ export default function App() {
                         {outLinks.map((n) => {
                           const f = resolve(n, files)
                           return (
-                            <button key={n} className={`chip ${f ? '' : 'missing'}`} style={mineralStyle(f ? mineralOf(f) : 'granite')} onClick={() => openLink(n)}>
+                            <button key={n} data-open={f ?? undefined} className={`chip ${f ? '' : 'missing'}`} style={mineralStyle(f ? mineralOf(f) : 'granite')} onClick={() => openLink(n)}>
                               <i /> {n}
                             </button>
                           )
@@ -1692,6 +1725,15 @@ export default function App() {
           )
         ) : (
           <div className="doc">
+            {blank && wide ? (
+              <NewTab
+                recent={recent.filter((p) => files.includes(p)).slice(0, 6)}
+                onOpen={(p) => void openFile(p)}
+                onSearch={() => setPanel({ type: 'search' })}
+                onNav={showNav}
+                onCreate={(kind) => newHere(here, undefined, kind)}
+              />
+            ) : (
             <Home
               tree={tree}
               files={files}
@@ -1709,6 +1751,7 @@ export default function App() {
               onPin={togglePin}
               onDelete={remove}
             />
+            )}
           </div>
         )}
       </main>
