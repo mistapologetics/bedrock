@@ -1,4 +1,4 @@
-// Тихий снігопад зимової теми: одне полотно за вмістом. Повільно, ~30 кадрів на секунду;
+// Тихий снігопад зимової теми: одне полотно за вмістом (у нотатці — рідший і блідіший). Повільно, ~30 кадрів на секунду;
 // у прихованій вкладці браузер сам зупиняє, а з «менше руху» в системі — не запускається.
 
 type Flake = { x: number; y: number; r: number; speed: number; sway: number; phase: number }
@@ -9,6 +9,8 @@ let frame = 0
 let last = 0
 let color = ''
 let colorAge = 0
+let writing = false
+let calm = 0 // 0 — звичайний снігопад, 1 — тихий (відкрита нотатка чи дошка)
 
 const flake = (y: number): Flake => {
   const r = 1 + Math.random() * 2.2
@@ -36,16 +38,19 @@ function draw(now: number) {
   // колір залежить від світлої чи темної теми — перечитуємо раз на секунду
   if (--colorAge <= 0) {
     color = getComputedStyle(document.documentElement).getPropertyValue('--snow').trim() || '#fff'
+    writing = !!document.querySelector('.main .doc-head, .main .canvas')
     colorAge = 30
   }
   const g = canvas.getContext('2d')!
   g.clearRect(0, 0, innerWidth, innerHeight)
   g.fillStyle = color
-  for (const f of flakes) {
+  calm += (Number(writing) - calm) * Math.min(1, dt * 3)
+  for (const [i, f] of flakes.entries()) {
     f.y += f.speed * dt
     f.phase += dt * 0.7
     if (f.y > innerHeight + 4) Object.assign(f, flake(-4))
-    g.globalAlpha = 0.35 + f.r * 0.18
+    // коли пишуть, лишається кожна четверта сніжинка, і та бліда
+    g.globalAlpha = (0.35 + f.r * 0.18) * (1 - calm * (i % 4 ? 1 : 0.55))
     g.beginPath()
     g.arc(f.x + Math.sin(f.phase) * f.sway, f.y, f.r, 0, Math.PI * 2)
     g.fill()

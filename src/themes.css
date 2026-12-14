@@ -469,3 +469,11 @@ body::before {
     display: none !important;
   }
 }
+
+/* у нотатці й на дошці тема тихіша: кольори та форми лишаються, візерунок тла ледь видно */
+body::before {
+  transition: opacity 0.4s;
+}
+body:has(.main .doc-head, .main .canvas)::before {
+  opacity: 0.18;
+}
