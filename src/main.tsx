@@ -10,6 +10,7 @@ import { applyLook } from './look'
 applyLook()
 import App from './App'
 import './styles.css'
+import './themes.css'
 
 // Шрифти для малювання беремо з власного сервера, а не з інтернету
 ;(window as unknown as { EXCALIDRAW_ASSET_PATH: string }).EXCALIDRAW_ASSET_PATH = '/'

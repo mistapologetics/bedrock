@@ -32,33 +32,95 @@ export const THEME_NAMES: Record<ThemePref, string> = { system: 'Як у при�
 // ---------- Розріз пластів: у кожної нотатки свій ----------
 
 export function Strata({ seed, height = 120, layers = 6, className = '' }: { seed: string; height?: number; layers?: number; className?: string }) {
-  const paths = useMemo(() => {
-    const rnd = seeded(seed)
-    const W = 1000
-    const out: { d: string; o: number }[] = []
-    for (let i = 0; i < layers; i++) {
-      const base = height * (0.18 + (i / layers) * 0.78)
-      const amp = 4 + rnd() * 10
-      const f1 = 1 + rnd() * 2.5
-      const f2 = 3 + rnd() * 4
-      const ph = rnd() * Math.PI * 2
-      let d = `M0 ${height} L0 ${base.toFixed(1)}`
-      for (let x = 0; x <= W; x += 25) {
-        const y = base + Math.sin((x / W) * Math.PI * f1 + ph) * amp + Math.sin((x / W) * Math.PI * f2 + ph * 2) * amp * 0.35
-        d += ` L${x} ${y.toFixed(1)}`
-      }
-      d += ` L${W} ${height} Z`
-      out.push({ d, o: 0.1 + (i / layers) * 0.55 })
-    }
-    return out
-  }, [seed, height, layers])
+  // усі пейзажі одразу — який видно, вирішує тема (themes.css)
+  const art = useMemo(() => landscapes(seed, height, layers), [seed, height, layers])
   return (
     <svg className={`strata ${className}`} viewBox={`0 0 1000 ${height}`} preserveAspectRatio="none" aria-hidden>
-      {paths.map((p, i) => (
-        <path key={i} d={p.d} fill="var(--m)" opacity={p.o} />
+      {art.map((g) => (
+        <g key={g.cls} className={g.cls}>
+          {g.paths.map((p, i) =>
+            p.line ? (
+              <path key={i} d={p.d} opacity={p.o} fill="none" stroke="var(--m)" strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+            ) : (
+              <path key={i} d={p.d} opacity={p.o} fill="var(--m)" />
+            ),
+          )}
+        </g>
       ))}
     </svg>
   )
+}
+
+type Ridge = { d: string; o: number; line?: boolean }
+
+/** Пейзажі пластів: f — пласти (Бедрок), w — хвилі, t — ялинки, h — пагорби, p — волокна, g — креслення. */
+function landscapes(seed: string, h: number, layers: number) {
+  const r = seeded(seed)
+  const W = 1000
+  const area = (d: string, o: number): Ridge => ({ d: `${d} L${W} ${h} L0 ${h} Z`, o })
+  const many = (n: number, f: (i: number) => Ridge) => Array.from({ length: n }, (_, i) => f(i))
+  const n1 = (x: number) => x.toFixed(1)
+
+  const sine = many(layers, (i) => {
+    const base = h * (0.18 + (i / layers) * 0.78)
+    const amp = 4 + r() * 10
+    const f1 = 1 + r() * 2.5
+    const f2 = 3 + r() * 4
+    const ph = r() * Math.PI * 2
+    let d = `M0 ${h} L0 ${n1(base)}`
+    for (let x = 0; x <= W; x += 25) d += ` L${x} ${n1(base + Math.sin((x / W) * Math.PI * f1 + ph) * amp + Math.sin((x / W) * Math.PI * f2 + ph * 2) * amp * 0.35)}`
+    return { d: `${d} L${W} ${h} Z`, o: 0.1 + (i / layers) * 0.55 }
+  })
+
+  // дуги: same — однакові (хвилі), інакше нерівні (пагорби)
+  const curve = (step: number, am: number, same: boolean, count: number) =>
+    many(count, (i) => {
+      const b = h * (0.25 + (i / count) * 0.68)
+      let k = -r() * step
+      let up = r() < 0.5 ? 1 : -1
+      let d = `M${k.toFixed(0)} ${n1(b)}`
+      while (k < W) {
+        const w = same ? step : step * (0.6 + r() * 0.8)
+        d += ` Q${(k + w / 2).toFixed(0)} ${n1(b + up * h * am * (same ? 1 : 0.4 + r()))} ${(k + w).toFixed(0)} ${n1(b)}`
+        k += w
+        up = -up
+      }
+      return area(d, 0.08 + (i / count) * 0.5)
+    })
+
+  const trees = many(3, (i) => {
+    let d = `M0 ${h}`
+    let k = 0
+    while (k < W) {
+      const w = Math.min(W - k, 26 + r() * 34)
+      const base = h * (0.74 + i * 0.09)
+      const top = base - h * (0.22 + r() * 0.5) * (1 - i * 0.22)
+      d += ` L${k.toFixed(0)} ${n1(base)} L${(k + w / 2).toFixed(0)} ${n1(top)} L${(k + w).toFixed(0)} ${n1(base)}`
+      k += w
+    }
+    return area(d, 0.14 + i * 0.2)
+  })
+
+  const zigzag = (base: number, amp: number, step: () => number) => {
+    let d = `M0 ${n1(base + (r() - 0.5) * amp)}`
+    let k = 0
+    while (k < W) {
+      k = Math.min(W, k + step())
+      d += ` L${k.toFixed(0)} ${n1(base + (r() - 0.5) * amp * 2)}`
+    }
+    return d
+  }
+  const fibres = many(3, (i) => area(zigzag(h * (0.22 + (i / 3) * 0.7), h * 0.06, () => 7 + r() * 16), 0.08 + (i / 3) * 0.5))
+  const lines = many(5, (i) => ({ d: zigzag(h * (0.2 + i * 0.16), h * 0.14, () => 100), o: 0.25 + i * 0.1, line: true }))
+
+  return [
+    { cls: 'st-f', paths: sine },
+    { cls: 'st-w', paths: curve(125, 0.2, true, 4) },
+    { cls: 'st-t', paths: trees },
+    { cls: 'st-h', paths: curve(220, 0.3, false, 3) },
+    { cls: 'st-p', paths: fibres },
+    { cls: 'st-g', paths: lines },
+  ]
 }
 
 export function Logo({ size = 28 }: { size?: number }) {
