@@ -27,7 +27,19 @@ export function outgoing(md: string) {
   return [...out].filter(Boolean)
 }
 
+// Теги всіх нотаток потрібні на огляді й у пошуку щоразу — розбираємо кожен текст лише раз.
+const tagLists = new Map<string, string[]>()
+
 export function tags(md: string) {
+  let list = tagLists.get(md)
+  if (!list) {
+    if (tagLists.size > 6000) tagLists.clear()
+    tagLists.set(md, (list = readTags(md)))
+  }
+  return list
+}
+
+function readTags(md: string) {
   // регістр зберігаємо («#Бог» лишається «#Бог»); #бог і #Бог — той самий тег
   const seen = new Map<string, string>()
   const add = (t: string) => seen.has(t.toLowerCase()) || seen.set(t.toLowerCase(), t)
@@ -54,20 +66,53 @@ export function headings(md: string) {
 // Знайти файл за назвою з посилання (без урахування регістру; спершу нотатки).
 // Розуміє й «Назва», і «Папка/Назва», і «Назва.md», і «/Папка/Назва» (як Obsidian); регістр і форма Unicode не важливі.
 const fold = (s: string) => s.normalize('NFC').toLowerCase()
+type Names = { pos: Map<string, number>; stems: Map<string, string[]>; bases: Map<string, string[]>; paths: Map<string, string[]> }
+// Індекс назв будується раз на список файлів: resolve кличуть під час кожного малювання, і перебір тисячі файлів гальмував.
+const nameIndex = new WeakMap<string[], Names>()
+
+function namesOf(files: string[]): Names {
+  let x = nameIndex.get(files)
+  if (x) return x
+  x = { pos: new Map(), stems: new Map(), bases: new Map(), paths: new Map() }
+  const add = (m: Map<string, string[]>, k: string, f: string) => {
+    const list = m.get(k)
+    if (list) list.push(f)
+    else m.set(k, [f])
+  }
+  files.forEach((f, i) => {
+    x!.pos.set(f, i)
+    add(x!.stems, fold(stem(f)), f)
+    add(x!.bases, fold(baseName(f)), f)
+    add(x!.paths, fold(f), f)
+  })
+  nameIndex.set(files, x)
+  return x
+}
+
 export function resolve(name: string, files: string[]) {
   const n = fold(name.trim().replace(/\\/g, '/').replace(/^\/+/, ''))
   const bare = n.replace(/\.md$/, '')
-  const byStem = files.filter((f) => {
-    const p = fold(f)
-    return fold(stem(f)) === bare || fold(baseName(f)) === n || p === n || p === bare + '.md' || (bare.includes('/') && p.endsWith('/' + bare + '.md'))
-  })
-  return byStem.find(isNote) ?? byStem[0]
+  const x = namesOf(files)
+  let found = [...(x.stems.get(bare) ?? []), ...(x.bases.get(n) ?? []), ...(x.paths.get(n) ?? []), ...(x.paths.get(bare + '.md') ?? [])]
+  // посилання з частиною шляху («папка/нотатка») — рідкість, тут перебір
+  if (bare.includes('/')) found = found.concat(files.filter((f) => fold(f).endsWith('/' + bare + '.md')))
+  found.sort((p, q) => x.pos.get(p)! - x.pos.get(q)!)
+  return found.find(isNote) ?? found[0]
 }
 
+// Куди посилається кожна нотатка — запам'ятовуємо за текстом: «Посилаються сюди» перераховується на кожну клавішу.
+const linkSets = new Map<string, Set<string>>()
+
 export function linksTo(md: string, name: string) {
-  const n = name.toLowerCase()
-  for (const m of md.matchAll(WIKI)) if (linkTarget(m[1]).toLowerCase() === n) return true
-  return false
+  if (!md.includes('[[')) return false
+  let set = linkSets.get(md)
+  if (!set) {
+    set = new Set()
+    for (const m of md.matchAll(WIKI)) set.add(linkTarget(m[1]).toLowerCase())
+    if (linkSets.size > 6000) linkSets.clear()
+    linkSets.set(md, set)
+  }
+  return set.has(name.toLowerCase())
 }
 
 // Змінити [[Стара]] на [[Нова]] (зберігаючи #розділ і |підпис).

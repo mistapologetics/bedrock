@@ -9,20 +9,30 @@ const WHEN = /\s*📅\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}):(\d{2}))?/u
 const pad = (n: number) => String(n).padStart(2, '0')
 export const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 
+// Список перераховується на кожну клавішу, тож завдання кожної нотатки запам'ятовуємо за її текстом.
+const byText = new Map<string, Omit<Task, 'path'>[]>()
+
+function tasksOf(md: string) {
+  let list = byText.get(md)
+  if (list) return list
+  list = []
+  for (const [line, raw] of md.split('\n').entries()) {
+    const t = TASK.exec(raw)
+    const w = t && WHEN.exec(t[2])
+    if (!t || !w) continue
+    const [y, m, d] = w[1].split('-').map(Number)
+    const time = w[2] ? `${pad(Number(w[2]))}:${w[3]}` : undefined
+    const due = new Date(y, m - 1, d, w[2] ? Number(w[2]) : 0, w[3] ? Number(w[3]) : 0).getTime()
+    list.push({ line, text: t[2].replace(WHEN, '').replace(/\\/g, '').trim() || 'Без назви', done: t[1] !== ' ', date: w[1], time, due })
+  }
+  if (byText.size > 6000) byText.clear()
+  byText.set(md, list)
+  return list
+}
+
 export function findTasks(index: Map<string, string>): Task[] {
   const out: Task[] = []
-  for (const [path, md] of index) {
-    if (!md.includes('📅')) continue
-    md.split('\n').forEach((raw, line) => {
-      const t = TASK.exec(raw)
-      const w = t && WHEN.exec(t[2])
-      if (!t || !w) return
-      const [y, m, d] = w[1].split('-').map(Number)
-      const time = w[2] ? `${pad(Number(w[2]))}:${w[3]}` : undefined
-      const due = new Date(y, m - 1, d, w[2] ? Number(w[2]) : 0, w[3] ? Number(w[3]) : 0).getTime()
-      out.push({ path, line, text: t[2].replace(WHEN, '').replace(/\\/g, '').trim() || 'Без назви', done: t[1] !== ' ', date: w[1], time, due })
-    })
-  }
+  for (const [path, md] of index) if (md.includes('📅')) for (const t of tasksOf(md)) out.push({ path, ...t })
   return out.sort((a, b) => a.due - b.due)
 }
 
