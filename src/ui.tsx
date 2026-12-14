@@ -53,7 +53,7 @@ export function Strata({ seed, height = 120, layers = 6, className = '' }: { see
 
 type Ridge = { d: string; o: number; line?: boolean }
 
-/** Пейзажі пластів: f — пласти (Бедрок), w — хвилі, t — ялинки, h — пагорби, p — волокна, g — креслення. */
+/** Пейзажі пластів: f — пласти (Бедрок), w — хвилі, t — ялинки, h — пагорби, p — волокна, g — креслення, s — замети. */
 function landscapes(seed: string, h: number, layers: number) {
   const r = seeded(seed)
   const W = 1000
@@ -120,6 +120,7 @@ function landscapes(seed: string, h: number, layers: number) {
     { cls: 'st-h', paths: curve(220, 0.3, false, 3) },
     { cls: 'st-p', paths: fibres },
     { cls: 'st-g', paths: lines },
+    { cls: 'st-s', paths: curve(420, 0.22, false, 3) },
   ]
 }
 

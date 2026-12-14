@@ -1,7 +1,10 @@
 // Вигляд: шрифт і розмір нотаток (для всіх) та кольорова тема (модуль «Теми»). Зберігається на цьому пристрої.
+import { setSnow } from './snow'
+
 const FONT_KEY = 'bedrock.font'
 const SIZE_KEY = 'bedrock.fsize'
 const SKIN_KEY = 'bedrock.skin'
+const WINTER_KEY = 'bedrock.winter' // вибір на поточну зиму: «on:2026» або «off:2026»
 
 export const FONTS = [
   { id: 'literata', name: 'Літерата', note: 'із засічками, як у книжці (за замовчуванням)', stack: "'Literata Variable', Georgia, 'Times New Roman', serif" },
@@ -30,6 +33,7 @@ export const SKINS = [
   { id: 'sakura', name: 'Сакура', note: 'пелюстки й ніжний рожевий', c: ['#fbeff2', '#d96a8f', '#1d1217'] },
   { id: 'graphite', name: 'Графіт', note: 'креслярський папір', c: ['#ececec', '#444444', '#0f0f0f'] },
   { id: 'contrast', name: 'Контраст', note: 'без візерунків, товсті рамки — для поганого зору', c: ['#ffffff', '#0b57d0', '#000000'] },
+  { id: 'winter', name: 'Зима', note: 'замети й тихий снігопад, лише взимку', c: ['#e6eef6', '#2f6690', '#0b1320'] },
 ] as const
 export type SkinId = (typeof SKINS)[number]['id']
 
@@ -37,6 +41,33 @@ const get = (k: string) => localStorage.getItem(k) ?? ''
 export const getFont = (): FontId => (FONTS.find((f) => f.id === get(FONT_KEY))?.id ?? 'literata') as FontId
 export const getSize = (): SizeId => (SIZES.find((f) => f.id === get(SIZE_KEY))?.id ?? 'm') as SizeId
 export const getSkin = (): SkinId => (SKINS.find((f) => f.id === get(SKIN_KEY))?.id ?? '') as SkinId
+
+/** Рік зими, що триває (грудень–лютий, за початком), або null поза зимою. */
+export function winterSeason(d = new Date()): number | null {
+  const m = d.getMonth()
+  return m === 11 ? d.getFullYear() : m < 2 ? d.getFullYear() - 1 : null
+}
+
+/** Яка тема зараз на екрані: взимку — зимова, якщо її не вимкнули; навесні повертається власний вибір. */
+export function activeSkin(): SkinId {
+  const own = getSkin()
+  const season = winterSeason()
+  if (season === null) return own === 'winter' ? '' : own
+  const choice = get(WINTER_KEY)
+  if (choice === `off:${season}`) return own
+  // «Контраст» обирають, щоб краще бачити, — без згоди його не підміняємо
+  return choice === `on:${season}` || own !== 'contrast' ? 'winter' : own
+}
+
+/** Теми для вибору: зимова є лише взимку. */
+export const visibleSkins = () => SKINS.filter((k) => k.id !== 'winter' || winterSeason() !== null)
+
+export function setWinter(on: boolean) {
+  const season = winterSeason()
+  if (season === null) return
+  localStorage.setItem(WINTER_KEY, `${on ? 'on' : 'off'}:${season}`)
+  applyLook()
+}
 
 /** Застосувати збережене до сторінки. */
 export function applyLook() {
@@ -48,9 +79,10 @@ export function applyLook() {
   const s = SIZES.find((x) => x.id === getSize())!
   if (s.id === 'm') el.style.removeProperty('--note-size')
   else el.style.setProperty('--note-size', s.px + 'px')
-  const k = getSkin()
+  const k = activeSkin()
   if (k) el.dataset.skin = k
   else delete el.dataset.skin
+  setSnow(k === 'winter')
 }
 export function setFont(id: FontId) {
   localStorage.setItem(FONT_KEY, id)
@@ -61,7 +93,15 @@ export function setSize(id: SizeId) {
   applyLook()
 }
 export function setSkin(id: SkinId) {
+  if (id === 'winter') return setWinter(true)
+  resetSkin()
   if (id) localStorage.setItem(SKIN_KEY, id)
-  else localStorage.removeItem(SKIN_KEY)
+  // обрали іншу тему взимку — зимова до наступної зими не повертається
+  setWinter(false)
+  applyLook()
+}
+/** Забути обрану тему (модуль «Теми» вимкнули); зимової це не стосується. */
+export function resetSkin() {
+  localStorage.removeItem(SKIN_KEY)
   applyLook()
 }

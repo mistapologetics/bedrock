@@ -84,7 +84,7 @@ import { TOOLS, toolById, type ToolCtx } from './tools/registry'
 import { Look } from './LookSheet'
 import { takeShare } from './shareIn'
 import { addToInbox, INBOX } from './inbox'
-import { FONTS, getFont, setSkin } from './look'
+import { FONTS, getFont, resetSkin, winterSeason } from './look'
 import { captureToken, SIGNED_OUT, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
 import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
 import { BINARY, isAtt } from './sync'
@@ -393,7 +393,7 @@ export default function App() {
     document.addEventListener('selectionchange', onSel)
     return () => document.removeEventListener('selectionchange', onSel)
   }, [dictOn])
-  const toggleModule = (id: string) => (id === 'themes' && settings.modules.includes(id) && setSkin(''), void saveSettings({ ...settings, modules: settings.modules.includes(id) ? settings.modules.filter((m) => m !== id) : [...settings.modules, id] }))
+  const toggleModule = (id: string) => (id === 'themes' && settings.modules.includes(id) && resetSkin(), void saveSettings({ ...settings, modules: settings.modules.includes(id) ? settings.modules.filter((m) => m !== id) : [...settings.modules, id] }))
   const isPinned = (path: string) => settings.pinned.includes(path)
   const togglePin = (path: string) => {
     const on = isPinned(path)
@@ -1384,7 +1384,7 @@ export default function App() {
     ...(wide ? [{ id: 'split', label: split ? 'Закрити нотатку поруч' : 'Розділити екран: дві нотатки поруч', icon: <Columns2 size={17} />, run: () => (split ? setSplit(null) : current ? openBeside(current) : say('Спершу відкрийте нотатку')) }] : []),
     { id: 'graph', label: 'Граф зв’язків', icon: <Waypoints size={17} />, run: () => setPanel({ type: 'graph' }) },
     { id: 'modules', label: 'Модулі', icon: <Puzzle size={17} />, run: () => setPanel({ type: 'modules' }) },
-    { id: 'look', label: 'Вигляд: шрифт і розмір тексту', icon: <Type size={17} />, run: () => setPanel({ type: 'look' }) },
+    { id: 'look', label: winterSeason() === null ? 'Вигляд: шрифт і розмір тексту' : 'Вигляд: шрифт, розмір тексту, зимова тема', icon: <Type size={17} />, run: () => setPanel({ type: 'look' }) },
     ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, group: 'Модулі', hint: 'модуль', icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
     { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .zip, .rar, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
@@ -2000,7 +2000,7 @@ ${showPinned ? 'Згорнути' : 'Показати'} пласти й папк
             ))}
             <button onClick={() => setPanel({ type: 'look' })}>
               <Type size={18} />
-              <span className="grow">Шрифт і розмір тексту</span>
+              <span className="grow">{winterSeason() === null ? 'Шрифт і розмір тексту' : 'Шрифт, розмір, зимова тема'}</span>
               <span className="menu-note">{FONTS.find((f) => f.id === getFont())?.name}</span>
             </button>
             <button onClick={() => setPanel({ type: 'modules' })}>

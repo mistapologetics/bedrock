@@ -1,0 +1,103 @@
+/* Зимова (новорічна) тема: з 1 грудня до кінця лютого. Стримана: замети, засніжені ялинки без прикрас,
+   сніжинка на огляді й повільний снігопад (snow.ts). */
+
+[data-skin='winter'] {
+  --bg: #e6eef6;
+  --surface: #f8fbff;
+  --surface-2: #dbe6f1;
+  --line: #cbdae9;
+  --line-2: #b3c7db;
+  --text: #16222f;
+  --muted: #52677c;
+  --faint: #8da2b8;
+  --glass: color-mix(in srgb, #f8fbff 84%, transparent);
+  --m: #2f6690;
+  --tm: #2f6690;
+  --sel: #3f86bd;
+  --snow: #8ba9c9;
+  --r-sm: 12px;
+  --deco: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='720' height='230' viewBox='0 0 720 230'%3E%3Cpath d='M0 150C90 112 170 176 270 146S450 112 540 148S660 172 720 150V230H0Z' fill='%23b9cee4' fill-opacity='0.55'/%3E%3Cpath d='M58 147L84 181L32 181ZM58 125L78 159L38 159ZM58 103L72 137L44 137Z' fill='%233f6682' fill-opacity='0.3'/%3E%3Cpath d='M58 147L68 160Q62 156 58 161Q54 155 48 160ZM58 125L66 138Q61 134 58 139Q55 133 50 138ZM58 103L63 116Q60 112 58 117Q56 111 53 116Z' fill='%23ffffff' fill-opacity='0.95'/%3E%3Cpath d='M92 155L110 178L74 178ZM92 140L106 163L78 163ZM92 125L102 148L82 148Z' fill='%233f6682' fill-opacity='0.3'/%3E%3Cpath d='M92 155L99 164Q95 161 92 165Q89 160 85 164ZM92 140L97 149Q94 146 92 150Q90 145 87 149ZM92 125L96 134Q93 131 92 135Q91 130 88 134Z' fill='%23ffffff' fill-opacity='0.95'/%3E%3Cpath d='M330 163L344 182L316 182ZM330 151L341 170L319 170ZM330 139L338 158L322 158Z' fill='%233f6682' fill-opacity='0.3'/%3E%3Cpath d='M330 163L335 170Q332 168 330 171Q328 168 325 170ZM330 151L334 158Q332 156 330 159Q328 156 326 158ZM330 139L333 146Q331 144 330 147Q329 143 327 146Z' fill='%23ffffff' fill-opacity='0.95'/%3E%3Cpath d='M548 158L569 186L527 186ZM548 140L564 168L532 168ZM548 122L559 150L537 150Z' fill='%233f6682' fill-opacity='0.3'/%3E%3Cpath d='M548 158L556 169Q551 165 548 170Q545 165 540 169ZM548 140L554 151Q550 147 548 152Q546 147 542 151ZM548 122L552 133Q550 129 548 134Q546 129 544 133Z' fill='%23ffffff' fill-opacity='0.95'/%3E%3Cpath d='M584 136L615 176L553 176ZM584 110L608 150L560 150ZM584 84L601 124L567 124Z' fill='%233f6682' fill-opacity='0.3'/%3E%3Cpath d='M584 136L596 151Q589 146 584 152Q579 145 572 151ZM584 110L593 125Q588 120 584 126Q580 119 575 125ZM584 84L590 99Q587 94 584 100Q581 93 578 99Z' fill='%23ffffff' fill-opacity='0.95'/%3E%3Cpath d='M622 157L638 177L606 177ZM622 143L634 164L610 164ZM622 130L630 151L614 151Z' fill='%233f6682' fill-opacity='0.3'/%3E%3Cpath d='M622 157L628 164Q624 162 622 165Q620 161 616 164ZM622 143L627 151Q624 149 622 152Q620 148 617 151ZM622 130L625 138Q623 136 622 139Q621 135 619 138Z' fill='%23ffffff' fill-opacity='0.95'/%3E%3Cpath d='M0 188C100 162 200 212 330 188S520 160 620 190S690 198 720 188V230H0Z' fill='%23ffffff' fill-opacity='0.85'/%3E%3C/svg%3E") left bottom / 720px 230px repeat-x;
+  --wash: linear-gradient(180deg, #ccdef0 0, #ccdef000 55%);
+}
+[data-skin='winter'][data-theme='dark'] {
+  --bg: #0b1320;
+  --surface: #111c2b;
+  --surface-2: #18263a;
+  --line: #203149;
+  --line-2: #2e4563;
+  --text: #e6eef7;
+  --muted: #93a8bf;
+  --faint: #5a7089;
+  --glass: color-mix(in srgb, #111c2b 84%, transparent);
+  --m: #8fc1e8;
+  --tm: #8fc1e8;
+  --sel: #8fc1e8;
+  --snow: #e8f2ff;
+  --deco: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='720' height='230' viewBox='0 0 720 230'%3E%3Cpath d='M0 150C90 112 170 176 270 146S450 112 540 148S660 172 720 150V230H0Z' fill='%231d3450' fill-opacity='0.55'/%3E%3Cpath d='M58 147L84 181L32 181ZM58 125L78 159L38 159ZM58 103L72 137L44 137Z' fill='%2331566c' fill-opacity='0.6'/%3E%3Cpath d='M58 147L68 160Q62 156 58 161Q54 155 48 160ZM58 125L66 138Q61 134 58 139Q55 133 50 138ZM58 103L63 116Q60 112 58 117Q56 111 53 116Z' fill='%23b7d2ea' fill-opacity='0.55'/%3E%3Cpath d='M92 155L110 178L74 178ZM92 140L106 163L78 163ZM92 125L102 148L82 148Z' fill='%2331566c' fill-opacity='0.6'/%3E%3Cpath d='M92 155L99 164Q95 161 92 165Q89 160 85 164ZM92 140L97 149Q94 146 92 150Q90 145 87 149ZM92 125L96 134Q93 131 92 135Q91 130 88 134Z' fill='%23b7d2ea' fill-opacity='0.55'/%3E%3Cpath d='M330 163L344 182L316 182ZM330 151L341 170L319 170ZM330 139L338 158L322 158Z' fill='%2331566c' fill-opacity='0.6'/%3E%3Cpath d='M330 163L335 170Q332 168 330 171Q328 168 325 170ZM330 151L334 158Q332 156 330 159Q328 156 326 158ZM330 139L333 146Q331 144 330 147Q329 143 327 146Z' fill='%23b7d2ea' fill-opacity='0.55'/%3E%3Cpath d='M548 158L569 186L527 186ZM548 140L564 168L532 168ZM548 122L559 150L537 150Z' fill='%2331566c' fill-opacity='0.6'/%3E%3Cpath d='M548 158L556 169Q551 165 548 170Q545 165 540 169ZM548 140L554 151Q550 147 548 152Q546 147 542 151ZM548 122L552 133Q550 129 548 134Q546 129 544 133Z' fill='%23b7d2ea' fill-opacity='0.55'/%3E%3Cpath d='M584 136L615 176L553 176ZM584 110L608 150L560 150ZM584 84L601 124L567 124Z' fill='%2331566c' fill-opacity='0.6'/%3E%3Cpath d='M584 136L596 151Q589 146 584 152Q579 145 572 151ZM584 110L593 125Q588 120 584 126Q580 119 575 125ZM584 84L590 99Q587 94 584 100Q581 93 578 99Z' fill='%23b7d2ea' fill-opacity='0.55'/%3E%3Cpath d='M622 157L638 177L606 177ZM622 143L634 164L610 164ZM622 130L630 151L614 151Z' fill='%2331566c' fill-opacity='0.6'/%3E%3Cpath d='M622 157L628 164Q624 162 622 165Q620 161 616 164ZM622 143L627 151Q624 149 622 152Q620 148 617 151ZM622 130L625 138Q623 136 622 139Q621 135 619 138Z' fill='%23b7d2ea' fill-opacity='0.55'/%3E%3Cpath d='M0 188C100 162 200 212 330 188S520 160 620 190S690 198 720 188V230H0Z' fill='%23243b57' fill-opacity='0.75'/%3E%3C/svg%3E") left bottom / 720px 230px repeat-x;
+  --wash: linear-gradient(180deg, #152a4c 0, #152a4c00 60%);
+}
+
+[data-skin='winter'] :is(.core, .capture, .tpl, .sheet) {
+  border-radius: 20px;
+}
+[data-skin='winter'] :is(.core, .capture, .tpl) {
+  box-shadow: inset 0 2px 0 #ffffff, var(--shadow);
+}
+[data-skin='winter'][data-theme='dark'] :is(.core, .capture, .tpl) {
+  box-shadow: inset 0 2px 0 #b7d2ea2e, var(--shadow);
+}
+[data-skin='winter'] .dock {
+  border-radius: 26px;
+}
+/* кнопка «+» — крижаний кристал */
+[data-skin='winter'] .dock-add {
+  width: 58px;
+  height: 58px;
+  border-radius: 0;
+  background: var(--tm);
+  color: #fff;
+  clip-path: polygon(50% 0, 93.3% 25%, 93.3% 75%, 50% 100%, 6.7% 75%, 6.7% 25%);
+}
+[data-skin='winter'][data-theme='dark'] .dock-add {
+  color: #0b1320;
+}
+[data-skin='winter'] .home-head::before {
+  width: 118px;
+  height: 118px;
+  top: -22px;
+  background: var(--tm);
+  opacity: 0.2;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'%3E%3Cg stroke='%23000' stroke-width='3.4' stroke-linecap='round' fill='none'%3E%3Cpath transform='rotate(0)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(60)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(120)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(180)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(240)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(300)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'%3E%3Cg stroke='%23000' stroke-width='3.4' stroke-linecap='round' fill='none'%3E%3Cpath transform='rotate(0)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(60)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(120)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(180)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(240)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3Cpath transform='rotate(300)' d='M0 0V-44M0-30l-9-9M0-30l9-9M0-17l-6-6M0-17l6-6'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+}
+[data-skin='winter'] .welcome {
+  --m: var(--tm) !important;
+}
+
+/* пейзаж пластів — замети */
+[data-skin='winter'] .strata .st-f {
+  display: none;
+}
+[data-skin='winter'] .strata .st-s {
+  display: inline;
+}
+[data-skin='winter'] .core-strata {
+  transform: none;
+  -webkit-mask-image: linear-gradient(transparent, #000 80%);
+  mask-image: linear-gradient(transparent, #000 80%);
+}
+
+/* снігопад: за вмістом, нічого не перехоплює */
+.snow {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+}
+@media print {
+  .snow {
+    display: none;
+  }
+}

@@ -8,9 +8,13 @@ import '@fontsource/pt-sans/cyrillic-400.css'
 import '@fontsource/pt-sans/cyrillic-700.css'
 import { applyLook } from './look'
 applyLook()
+// зима починається й минає, поки застосунок відкритий
+document.addEventListener('visibilitychange', () => !document.hidden && applyLook())
+setInterval(applyLook, 3_600_000)
 import App from './App'
 import './styles.css'
 import './themes.css'
+import './winter.css'
 
 // Шрифти для малювання беремо з власного сервера, а не з інтернету
 ;(window as unknown as { EXCALIDRAW_ASSET_PATH: string }).EXCALIDRAW_ASSET_PATH = '/'
