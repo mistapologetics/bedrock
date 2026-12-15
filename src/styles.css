@@ -6698,3 +6698,75 @@ b.center {
     grid-auto-rows: 104px;
   }
 }
+
+/* вигляд «стрічка вниз» і перемикач виглядів */
+.gallery-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  flex: none;
+}
+.gallery-modes button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 28px;
+  border-radius: 9px;
+  color: var(--muted);
+  transition: background 0.15s, color 0.15s;
+}
+.gallery-modes button:hover {
+  color: var(--text);
+}
+.gallery-modes button.on {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px #0002;
+}
+.gallery-feed {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: min(900px, 100% - 32px);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding: 2px 2px 12px;
+}
+.feed-item {
+  margin: 0;
+  flex: none;
+}
+.feed-item img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  background: var(--surface-2);
+  cursor: zoom-in;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.feed-item img.wait {
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+}
+.feed-item figcaption {
+  margin: 5px 4px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.feed-fail {
+  display: grid;
+  place-items: center;
+  min-height: 160px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
