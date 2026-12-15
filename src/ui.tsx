@@ -2,6 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { seeded } from './strata'
 
+/** Відмінок після числівника: 1 елемент, 2 елементи, 5 елементів. */
+export const plural = (n: number, one: string, few: string, many: string) => {
+  const a = Math.abs(n) % 100
+  const b = a % 10
+  return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many
+}
+
 // ---------- Тема: як у пристрої, або вибрана вручну ----------
 
 export type ThemePref = 'system' | 'light' | 'dark'

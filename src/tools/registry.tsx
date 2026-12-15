@@ -34,7 +34,7 @@ export type ToolCtx = {
 
 export type ToolDef = {
   id: string
-  group: 'daily' | 'study' | 'notes' | 'bible' | 'speak' | 'look'
+  group: 'daily' | 'study' | 'notes' | 'bible' | 'speak'
   name: string
   /** кілька слів для плитки */
   short: string
@@ -52,13 +52,11 @@ export const GROUPS: { id: ToolDef['group']; name: string; icon: ReactNode }[] =
   { id: 'notes', name: 'Огляд нотаток', icon: <Library size={18} /> },
   { id: 'bible', name: 'Біблія', icon: <BookOpenText size={18} /> },
   { id: 'speak', name: 'Виступи й записи', icon: <Mic size={18} /> },
-  { id: 'look', name: 'Вигляд', icon: <Palette size={18} /> },
 ]
 
 const icon = (C: typeof Layers) => <C size={18} />
 
 export const TOOLS: ToolDef[] = [
-  { id: 'themes', group: 'look', name: 'Теми', short: 'Кольорові оформлення', about: 'Крім світлої й темної — папірус, океан, ліс, лаванда, графіт і висококонтрастна. Кожна має світлий і темний варіант.', icon: icon(Palette), view: lazy(() => import('./Themes')) },
   { id: 'cards', group: 'study', name: 'Картки', short: 'Повторення з інтервалами', about: 'Рядки «Питання :: Відповідь» у будь-якій нотатці стають картками для повторення — з інтервалами, як в Anki.', icon: icon(Layers), view: lazy(() => import('./Flashcards')) },
   { id: 'timeline', group: 'notes', name: 'Хронологія', short: 'Події на шкалі часу', about: 'Нотатки з властивістю «дата» або «період» вишиковуються на шкалі часу. Підходить для історії, біографій, подій.', icon: icon(CalendarRange), view: lazy(() => import('./Timeline')) },
   { id: 'dict', group: 'study', name: 'Словник', short: 'Українська, англійська, Стронг', about: 'Справжні словникові статті: українські (наголос, значення, синоніми, відмінювання, етимологія), англійські з перекладом, грецькі й гебрейські — лексикон Стронга на пристрої, Тайєр і BDB.', icon: icon(Languages), view: lazy(() => import('./Dictionary')) },

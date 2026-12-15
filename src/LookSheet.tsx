@@ -1,15 +1,38 @@
-// «Вигляд»: шрифт і розмір нотаток. Кожен варіант показано самим шрифтом — одразу видно, який читається краще.
+// «Вигляд»: кольорова тема, шрифт і розмір нотаток. Кожен варіант показано самим шрифтом — одразу видно, який читається краще.
 import { useState } from 'react'
-import { FONTS, SIZES, activeSkin, getFont, getSize, setFont, setSize, setWinter, winterSeason, type FontId, type SizeId } from './look'
+import { Check } from 'lucide-react'
+import { FONTS, SIZES, activeSkin, getFont, getSize, setFont, setSize, setSkin, setWinter, visibleSkins, winterSeason, type FontId, type SizeId, type SkinId } from './look'
 
 export function Look() {
   const [font, setF] = useState<FontId>(getFont)
   const [size, setS] = useState<SizeId>(getSize)
   const [winter, setW] = useState(() => activeSkin() === 'winter')
+  const [skin, setK] = useState<SkinId>(activeSkin)
   const px = SIZES.find((s) => s.id === size)!.px
   return (
     <div className="sheet-body look">
-      <p className="hint">Шрифт і розмір — лише на цьому пристрої. Змінюється одразу, нічого перезавантажувати не треба.</p>
+      <p className="hint">Тема, шрифт і розмір — лише на цьому пристрої. Змінюється одразу, нічого перезавантажувати не треба. Світлий чи темний варіант теми — у меню «Ще».</p>
+      <h4 className="look-h">Тема</h4>
+      <div className="skin-grid">
+        {visibleSkins().map((k) => (
+          <button
+            key={k.id || 'def'}
+            className={`skin ${skin === k.id ? 'on' : ''}`}
+            onClick={() => (setSkin(k.id), setK(activeSkin()), setW(activeSkin() === 'winter'))}
+            aria-pressed={skin === k.id}
+          >
+            <span className="skin-sw">
+              <i style={{ background: k.c[0] }} />
+              <i style={{ background: k.c[1] }} />
+              <i style={{ background: k.c[2] }} />
+            </span>
+            <b>
+              {k.name} {skin === k.id && <Check size={14} />}
+            </b>
+            <span className="faint small">{k.note}</span>
+          </button>
+        ))}
+      </div>
       {winterSeason() !== null && (
         <>
           <h4 className="look-h">Зимова тема зі снігом</h4>

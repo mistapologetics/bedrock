@@ -64,7 +64,7 @@ import { setProp, splitFrontmatter, stringifyFrontmatter, withoutTag, withTags, 
 import { CANVAS_EXT, DRAW_EXT, headings, isCanvas, isDrawing, isNote, linksTo, NOTE_EXT, outgoing, renameLinks, resolve, snippet, stem, tags } from './md'
 import { fill, STARTER_FOLDERS, TEMPLATES, WELCOME, type Template } from './templates'
 import { forgetLegacyColors, layerOf, legacyColors, mineralOf, mineralStyle, MINERALS, setColors, type Mineral } from './strata'
-import { Logo, NameDialog, Sheet, Strata, THEME_NAMES, useMedia, useTheme, type ThemePref } from './ui'
+import { Logo, NameDialog, plural, Sheet, Strata, THEME_NAMES, useMedia, useTheme, type ThemePref } from './ui'
 import { Navigator, revealInNav } from './Navigator'
 import { Home } from './Home'
 import { Search, type Command } from './Search'
@@ -85,7 +85,7 @@ import { Look } from './LookSheet'
 import { ImageGallery } from './Gallery'
 import { takeShare } from './shareIn'
 import { addToInbox, INBOX } from './inbox'
-import { FONTS, getFont, resetSkin, winterSeason } from './look'
+import { SKINS, activeSkin } from './look'
 import { captureToken, SIGNED_OUT, clearLinks, dropLink, fetchAccount, getLink, getToken, saveLink, signOut, syncVault, SyncError, type Account, type CloudVault, type Link } from './sync'
 import { STATUS_TEXT, SyncPanel, type SyncStatus } from './SyncPanel'
 import { BINARY, isAtt } from './sync'
@@ -119,6 +119,7 @@ type Panel =
   | { type: 'table'; dir: string }
   | { type: 'modules' }
   | { type: 'look' }
+  | { type: 'movemany' }
   | { type: 'import' }
   | { type: 'migrate' }
   | { type: 'compress' }
@@ -232,6 +233,16 @@ export default function App() {
 
   const files = useMemo(() => flatFiles(tree), [tree])
   const dirs = useMemo(() => flatDirs(tree), [tree])
+  // Вибрані в навігаторі нотатки, теки й пласти (для пакетного переміщення й кошика)
+  const [selected, setSelected] = useState<string[]>([])
+  useEffect(() => {
+    // після змін у сейфі прибираємо з вибору те, чого вже нема
+    setSelected((old) => {
+      if (!old.length) return old
+      const keep = old.filter((x) => files.includes(x) || dirs.includes(x))
+      return keep.length === old.length ? old : keep
+    })
+  }, [files, dirs])
   const close = useCallback(() => setPanel(null), [])
 
   useEffect(() => {
@@ -394,7 +405,7 @@ export default function App() {
     document.addEventListener('selectionchange', onSel)
     return () => document.removeEventListener('selectionchange', onSel)
   }, [dictOn])
-  const toggleModule = (id: string) => (id === 'themes' && settings.modules.includes(id) && resetSkin(), void saveSettings({ ...settings, modules: settings.modules.includes(id) ? settings.modules.filter((m) => m !== id) : [...settings.modules, id] }))
+  const toggleModule = (id: string) => void saveSettings({ ...settings, modules: settings.modules.includes(id) ? settings.modules.filter((m) => m !== id) : [...settings.modules, id] })
   const isPinned = (path: string) => settings.pinned.includes(path)
   const togglePin = (path: string) => {
     const on = isPinned(path)
@@ -893,6 +904,77 @@ export default function App() {
     syncSoon()
   }
 
+  /** Лишає з вибору тільки «верхні» елементи: якщо вибрана тека разом з її нотатками, нотатки окремо не рухаємо. */
+  const topOnly = (paths: string[]) => paths.filter((x) => !paths.some((y) => y !== x && x.startsWith(y + '/')))
+
+  // Кілька елементів у одну теку. Посилання [[…]] не міняються: назви лишаються ті самі.
+  async function moveMany(paths: string[], dir: string) {
+    if (!vault) return
+    await flush()
+    const done: [string, string][] = []
+    let skipped = 0
+    for (const from of topOnly(paths)) {
+      const to = join(dir, baseName(from))
+      if (dirName(from) === dir) continue // вже тут
+      if (dir === from || dir.startsWith(from + '/')) {
+        skipped++ // теку не покласти саму в себе
+        continue
+      }
+      if (await vault.exists(to)) {
+        skipped++
+        continue
+      }
+      await vault.move(from, to)
+      await moveHistory(vault.name, from, to, files).catch(() => {})
+      done.push([from, to])
+    }
+    if (done.length) {
+      const moved = (p: string) => {
+        for (const [a, b] of done) if (p === a || p.startsWith(a + '/')) return b + p.slice(a.length)
+        return p
+      }
+      if (settings.pinned.some((p) => moved(p) !== p)) await saveSettings({ ...settings, pinned: settings.pinned.map(moved) })
+      setTabs((t) => t.map(moved))
+      setSplit((x) => x && moved(x))
+      forgetUrls()
+      await load(vault)
+      if (current && moved(current) !== current) await openFile(moved(current))
+      syncSoon()
+    }
+    setSelected([])
+    setPanel((x) => (x?.type === 'movemany' ? (wide && pinned ? null : { type: 'nav' }) : x)) // повертаємось до навігатора
+    const where = dir ? `«${baseName(dir)}»` : 'корінь сейфу'
+    say(done.length ? `Переміщено ${done.length} ${plural(done.length, 'елемент', 'елементи', 'елементів')} у ${where}${skipped ? `, ${skipped} пропущено: там уже є така назва` : ''}` : skipped ? 'Нічого не переміщено: там уже є такі назви' : 'Усе вже там')
+  }
+
+  // Кілька елементів у кошик одним рухом; «Повернути» відновлює всі
+  async function removeMany(paths: string[]) {
+    if (!vault) return
+    const list = topOnly(paths)
+    if (!list.length) return
+    await flush()
+    const items: TrashItem[] = []
+    for (const path of list) {
+      if (pending.current?.path.startsWith(path)) pending.current = null
+      items.push(await toTrash(vault, path, !files.includes(path)))
+    }
+    const gone = (p: string) => list.some((x) => p === x || p.startsWith(x + '/'))
+    if (settings.pinned.some(gone)) await saveSettings({ ...settings, pinned: settings.pinned.filter((p) => !gone(p)) })
+    await load(vault)
+    if (current && gone(current)) setCurrent(null)
+    setSelected([])
+    setPanel((x) => (x?.type === 'movemany' ? (wide && pinned ? null : { type: 'nav' }) : x)) // повертаємось до навігатора
+    say(`${items.length} ${plural(items.length, 'елемент', 'елементи', 'елементів')} у кошику`, undefined, { label: 'Повернути', run: () => void restoreMany(items) })
+    syncSoon()
+  }
+  async function restoreMany(items: TrashItem[]) {
+    if (!vault) return
+    for (const item of items) await restoreTrash(vault, item).catch(() => {})
+    await load(vault)
+    say(`Відновлено ${items.length} ${plural(items.length, 'елемент', 'елементи', 'елементів')}`)
+    syncSoon()
+  }
+
   function rename(path: string) {
     const isFile = files.includes(path)
     const ext = isFile ? (isDrawing(path) ? DRAW_EXT : isCanvas(path) ? CANVAS_EXT : isNote(path) ? NOTE_EXT : '') : ''
@@ -1385,7 +1467,7 @@ export default function App() {
     ...(wide ? [{ id: 'split', label: split ? 'Закрити нотатку поруч' : 'Розділити екран: дві нотатки поруч', icon: <Columns2 size={17} />, run: () => (split ? setSplit(null) : current ? openBeside(current) : say('Спершу відкрийте нотатку')) }] : []),
     { id: 'graph', label: 'Граф зв’язків', icon: <Waypoints size={17} />, run: () => setPanel({ type: 'graph' }) },
     { id: 'modules', label: 'Модулі', icon: <Puzzle size={17} />, run: () => setPanel({ type: 'modules' }) },
-    { id: 'look', label: winterSeason() === null ? 'Вигляд: шрифт і розмір тексту' : 'Вигляд: шрифт, розмір тексту, зимова тема', icon: <Type size={17} />, run: () => setPanel({ type: 'look' }) },
+    { id: 'look', label: 'Вигляд: теми, шрифт і розмір тексту', icon: <Type size={17} />, run: () => setPanel({ type: 'look' }) },
     ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, group: 'Модулі', hint: 'модуль', icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
     { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .zip, .rar, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
@@ -1469,6 +1551,12 @@ export default function App() {
       onNewLayer={() => newHere('', undefined, 'folder')}
       onMenu={(path, isDir) => setPanel({ type: 'item', path, isDir })}
       onMove={(from, dir) => move(from, join(dir, baseName(from)))}
+      selected={selected}
+      onSelect={setSelected}
+      onMoveMany={(paths, dir) => void moveMany(paths, dir)}
+      onPickMove={() => setPanel({ type: 'movemany' })}
+      onDeleteMany={() => void removeMany(selected)}
+      onOpenNew={(path) => void openFile(path, vault, true)}
       onPin={() => (setPinned(!pinned), setSideHidden(false), setPanel(null))}
       pinnedNotes={settings.pinned}
       onPinNote={togglePin}
@@ -1873,7 +1961,7 @@ ${showPinned ? 'Згорнути' : 'Показати'} пласти й папк
       {/* ---------- Шторки ---------- */}
 
       {panel?.type === 'nav' && (
-        <Sheet onClose={close} side="left" className="nav-sheet">
+        <Sheet onClose={() => (selected.length ? setSelected([]) : close())} side="left" className="nav-sheet">
           {navPanel}
         </Sheet>
       )}
@@ -1968,6 +2056,19 @@ ${showPinned ? 'Згорнути' : 'Показати'} пласти й папк
           </div>
         </Sheet>
       )}
+      {panel?.type === 'movemany' && (
+        <Sheet onClose={() => setPanel(wide && pinned ? null : { type: 'nav' })} title={`Перемістити ${selected.length} ${plural(selected.length, 'елемент', 'елементи', 'елементів')}`}>
+          <div className="sheet-body menu">
+            {['', ...dirs]
+              .filter((d) => !selected.some((x) => d === x || d.startsWith(x + '/')))
+              .map((d) => (
+                <button key={d || '/'} style={mineralStyle(d ? mineralOf(d + '/') : 'granite')} onClick={() => void moveMany(selected, d)}>
+                  <i className="dot" /> {d ? d.split('/').join(' / ') : 'Корінь сейфу'}
+                </button>
+              ))}
+          </div>
+        </Sheet>
+      )}
       {panel?.type === 'more' && (
         <Sheet onClose={close} title={vault.name}>
           <div className="sheet-body menu">
@@ -1998,13 +2099,13 @@ ${showPinned ? 'Згорнути' : 'Показати'} пласти й папк
             ))}
             <button onClick={() => setPanel({ type: 'look' })}>
               <Type size={18} />
-              <span className="grow">{winterSeason() === null ? 'Шрифт і розмір тексту' : 'Шрифт, розмір, зимова тема'}</span>
-              <span className="menu-note">{FONTS.find((f) => f.id === getFont())?.name}</span>
+              <span className="grow">Теми, шрифт і розмір</span>
+              <span className="menu-note">{SKINS.find((k) => k.id === activeSkin())?.name}</span>
             </button>
             <button onClick={() => setPanel({ type: 'modules' })}>
               <Puzzle size={18} />
               <span className="grow">Модулі</span>
-              {settings.modules.length > 0 && <span className="menu-note">увімкнено {settings.modules.length}</span>}
+              {TOOLS.some((t) => modOn(t.id)) && <span className="menu-note">увімкнено {TOOLS.filter((t) => modOn(t.id)).length}</span>}
             </button>
             <button onClick={() => setPanel({ type: 'trash' })}>
               <Trash2 size={18} /> Кошик

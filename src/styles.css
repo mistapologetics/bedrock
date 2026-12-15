@@ -3063,7 +3063,9 @@ code {
 }
 .props-box {
   border: 0;
-  margin: 0;
+  /* тієї ж колонки, що й заголовок та текст, — а не від краю екрана */
+  width: min(720px, 100% - 44px);
+  margin: 0 auto;
   padding: 0;
   min-width: 0;
 }
@@ -6769,4 +6771,92 @@ b.center {
   min-height: 160px;
   border-radius: 12px;
   background: var(--surface-2);
+}
+
+/* ---------- Вибір кількох у навігаторі ---------- */
+.nrow.sel,
+.nlayer-head.sel {
+  background: var(--m-soft);
+}
+.nsel {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0 10px 0 4px;
+  border-radius: 7px;
+  border: 1.6px solid var(--faint);
+  color: #fff;
+  transition: background 0.12s, border-color 0.12s;
+}
+.nsel:hover {
+  border-color: var(--m);
+}
+.nsel.on {
+  background: var(--m);
+  border-color: var(--m);
+}
+.nav-head .icon.on {
+  background: var(--m-soft);
+  color: var(--m);
+}
+.nsel-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 10px 10px;
+  padding: 6px 8px 8px 14px;
+  border-radius: 16px;
+  background: var(--glass, var(--surface));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
+}
+.nsel-top {
+  display: flex;
+  align-items: center;
+}
+.nsel-count {
+  flex: 1;
+  font-size: 13.5px;
+}
+.nsel-acts {
+  display: flex;
+  gap: 6px;
+  padding-right: 6px;
+}
+.nsel-acts button {
+  flex: 1;
+  justify-content: center;
+}
+.nsel-acts button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+.nsel-acts button:hover:not(:disabled) {
+  background: var(--m-soft);
+}
+.nsel-bar button.danger:not(:disabled) {
+  color: var(--min-garnet, #b3261e);
+}
+.nsel-bar button:disabled {
+  opacity: 0.45;
+}
+.drag-ghost {
+  position: fixed;
+  top: -100px;
+  left: -100px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: var(--m);
+  color: #fff;
+  font: 700 13px var(--ui);
 }
