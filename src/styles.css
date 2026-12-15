@@ -6860,3 +6860,67 @@ b.center {
   color: #fff;
   font: 700 13px var(--ui);
 }
+
+/* вибір кількох на головній */
+.home-head {
+  position: relative;
+}
+.home-pick {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.home-pick:hover,
+.home-pick.on {
+  color: var(--text);
+  background: var(--m-soft);
+}
+.list-line {
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+}
+.list-line .list-row {
+  flex: 1;
+  min-width: 0;
+}
+.list-line.sel {
+  background: var(--m-soft);
+}
+.list-line .nsel {
+  margin-right: 12px;
+}
+.core.sel {
+  border-color: var(--m);
+  box-shadow: 0 0 0 1.5px var(--m);
+}
+.core .core-sel {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  right: 10px;
+  margin: 0;
+  background: var(--surface);
+}
+.core .core-sel.on {
+  background: var(--m);
+}
+.nsel-bar.float {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  bottom: calc(var(--dock-h) + 26px + var(--safe-b));
+  width: min(420px, 100% - 32px);
+  margin: 0;
+  transform: translateX(-50%);
+}

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUp, Bell, Check, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
+import { ArrowUp, Bell, Check, ListChecks, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
 import { stem, tags } from './md'
 import { mineralOf, mineralStyle } from './strata'
 import { TEMPLATES, type Template } from './templates'
@@ -8,6 +8,7 @@ import { countFiles } from './Navigator'
 import { Kbd, Strata, Swipe } from './ui'
 import { ATTACH_DIR } from './data'
 import { dayKey, whenText, type Task } from './tasks'
+import { SelBox, SelectionBar, usePress } from './Select'
 
 type Props = {
   tree: Entry[]
@@ -25,6 +26,10 @@ type Props = {
   onToggleTask(t: Task): void
   onPin(path: string): void
   onDelete(path: string): void
+  selected: string[]
+  onSelect(next: string[]): void
+  onPickMove(): void
+  onDeleteMany(): void
 }
 
 const greeting = () => {
@@ -36,6 +41,24 @@ const deep = (e: Entry): string[] => (e.kind === 'file' ? [e.path] : (e.children
 // Огляд: швидкий запис, пласти, нещодавнє, теги, шаблони.
 export function Home(p: Props) {
   const [text, setText] = useState('')
+
+  // ---------- Вибір кількох: Ctrl/Cmd + клік, довге торкання або кнопка «Вибрати» ----------
+  const [pick, setPick] = useState(false)
+  const sel = new Set(p.selected)
+  const selMode = pick || sel.size > 0
+  const toggleSel = (path: string) => {
+    const next = new Set(sel)
+    if (next.has(path)) next.delete(path)
+    else next.add(path)
+    p.onSelect([...next])
+  }
+  const press = usePress(toggleSel)
+  const click = (e: React.MouseEvent, path: string, open: () => void) => {
+    if (press.fired.current) return void (press.fired.current = false)
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return (e.preventDefault(), toggleSel(path))
+    if (selMode) return toggleSel(path)
+    open()
+  }
   const layers = p.tree.filter((e) => e.kind === 'dir' && e.name !== ATTACH_DIR)
   const date = new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' })
   const pinned = p.pinned.filter((f) => p.files.includes(f))
@@ -49,12 +72,15 @@ export function Home(p: Props) {
       left={{ label: 'У кошик', icon: <Trash2 size={18} />, run: () => p.onDelete(f) }}
       right={{ label: isPinned ? 'Відкріпити' : 'Закріпити', icon: isPinned ? <PinOff size={18} /> : <Pin size={18} />, run: () => p.onPin(f) }}
     >
-      <button className="list-row" data-open={f} style={mineralStyle(mineralOf(f))} onClick={() => p.onOpen(f)}>
-        <i />
-        <span className="list-name">{stem(f)}</span>
-        {isPinned && <Pin size={13} className="list-pin" />}
-        <span className="list-hint">{f.includes('/') ? f.split('/')[0] : ''}</span>
-      </button>
+      <div className={`list-line ${sel.has(f) ? 'sel' : ''}`} {...press.bind(f)}>
+        <button className="list-row" data-open={f} style={mineralStyle(mineralOf(f))} onClick={(e) => click(e, f, () => p.onOpen(f))}>
+          <i />
+          <span className="list-name">{stem(f)}</span>
+          {isPinned && <Pin size={13} className="list-pin" />}
+          <span className="list-hint">{f.includes('/') ? f.split('/')[0] : ''}</span>
+        </button>
+        {selMode && <SelBox on={sel.has(f)} name={stem(f)} onClick={() => toggleSel(f)} />}
+      </div>
     </Swipe>
   )
   const taskRow = (t: Task) => (
@@ -88,6 +114,9 @@ export function Home(p: Props) {
       <header className="home-head">
         <div className="eyebrow">{date}</div>
         <h1>{greeting()}</h1>
+        <button className={`home-pick ${selMode ? 'on' : ''}`} aria-pressed={selMode} title="Вибрати кілька нотаток і пластів (Ctrl + клік)" onClick={() => (selMode ? (setPick(false), p.onSelect([])) : setPick(true))}>
+          <ListChecks size={16} /> {selMode ? 'Готово' : 'Вибрати'}
+        </button>
       </header>
 
       <form className="capture" onSubmit={capture}>
@@ -147,8 +176,9 @@ export function Home(p: Props) {
             }
             const inside = [...notes].sort((x, y) => at(x) - at(y))
             return (
-              <div key={l.path} className="core" style={mineralStyle(mineralOf(l.path + '/'))}>
-                <button className="core-main" onClick={() => p.onLayer(l.path)}>
+              <div key={l.path} className={`core ${sel.has(l.path) ? 'sel' : ''}`} style={mineralStyle(mineralOf(l.path + '/'))} {...press.bind(l.path)}>
+                {selMode && <SelBox className="core-sel" on={sel.has(l.path)} name={l.name} onClick={() => toggleSel(l.path)} />}
+                <button className="core-main" onClick={(e) => click(e, l.path, () => p.onLayer(l.path))}>
                   <Strata seed={l.path} height={40} layers={4} className="core-strata" />
                   <span className="core-title">
                     <span className="core-name">{l.name}</span>
@@ -157,7 +187,7 @@ export function Home(p: Props) {
                 </button>
                 <div className="core-notes">
                   {inside.slice(0, 3).map((f) => (
-                    <button key={f} data-open={f} onClick={() => p.onOpen(f)}>
+                    <button key={f} data-open={f} onClick={(e) => click(e, f, () => p.onOpen(f))}>
                       {stem(f)}
                     </button>
                   ))}
@@ -210,6 +240,8 @@ export function Home(p: Props) {
           ))}
         </div>
       </section>
+
+      {selMode && <SelectionBar className="float" count={sel.size} onMove={p.onPickMove} onDelete={p.onDeleteMany} onCancel={() => (setPick(false), p.onSelect([]))} />}
     </div>
   )
 }

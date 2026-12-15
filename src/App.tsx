@@ -1145,6 +1145,7 @@ export default function App() {
       if (!vault) return
       if (e.key === 'Escape' && focus && !panel) return setFocus(false)
       if (e.altKey && !e.ctrlKey && e.code === 'KeyN') return (e.preventDefault(), newHere())
+      if (e.key === 'F2' && current && !e.ctrlKey && !e.altKey && !e.shiftKey && !panel) return (e.preventDefault(), rename(current))
       if (!(e.ctrlKey || e.metaKey)) return
       const c = e.code
       if ((c === 'KeyK' || c === 'KeyP' || c === 'KeyO') && !e.shiftKey) (e.preventDefault(), setPanel({ type: 'search' }))
@@ -1155,6 +1156,22 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // Вибране в навігаторі чи на головній: Esc скасовує вибір, Delete кидає в кошик
+  useEffect(() => {
+    if (!selected.length) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Delete') return
+      if ([...document.querySelectorAll('.sheet')].some((x) => !x.querySelector('.nav'))) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
+      if (e.key === 'Delete') return (e.preventDefault(), void removeMany(selected))
+      e.stopImmediatePropagation() // Esc лише скасовує вибір, а не закриває панель
+      setSelected([])
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
   })
 
   useEffect(() => {
@@ -1466,8 +1483,8 @@ export default function App() {
     { id: 'table', label: here ? `Таблиця папки «${baseName(here)}»` : 'Таблиця всіх нотаток', icon: <Table2 size={17} />, run: () => setPanel({ type: 'table', dir: here }) },
     ...(wide ? [{ id: 'split', label: split ? 'Закрити нотатку поруч' : 'Розділити екран: дві нотатки поруч', icon: <Columns2 size={17} />, run: () => (split ? setSplit(null) : current ? openBeside(current) : say('Спершу відкрийте нотатку')) }] : []),
     { id: 'graph', label: 'Граф зв’язків', icon: <Waypoints size={17} />, run: () => setPanel({ type: 'graph' }) },
-    { id: 'modules', label: 'Модулі', icon: <Puzzle size={17} />, run: () => setPanel({ type: 'modules' }) },
     { id: 'look', label: 'Вигляд: теми, шрифт і розмір тексту', icon: <Type size={17} />, run: () => setPanel({ type: 'look' }) },
+    { id: 'modules', label: 'Модулі', icon: <Puzzle size={17} />, run: () => setPanel({ type: 'modules' }) },
     ...TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => ({ id: 'tool-' + t.id, label: t.name, group: 'Модулі', hint: 'модуль', icon: t.icon, run: () => setPanel({ type: 'tool', id: t.id }) })),
     { id: 'trash', label: 'Кошик', icon: <Trash2 size={17} />, run: () => setPanel({ type: 'trash' }) },
     { id: 'import', label: 'Імпорт нотаток (Notion, Google Keep, Obsidian, .zip, .rar, .md)', icon: <FileInput size={17} />, run: () => setPanel({ type: 'import' }) },
@@ -1836,6 +1853,10 @@ ${showPinned ? 'Згорнути' : 'Показати'} пласти й папк
               onToggleTask={setTask}
               onPin={togglePin}
               onDelete={remove}
+              selected={selected}
+              onSelect={setSelected}
+              onPickMove={() => setPanel({ type: 'movemany' })}
+              onDeleteMany={() => void removeMany(selected)}
             />
             )}
           </div>
@@ -2092,16 +2113,16 @@ ${showPinned ? 'Згорнути' : 'Показати'} пласти й папк
             <button onClick={() => setPanel({ type: 'graph' })}>
               <Waypoints size={18} /> Граф зв’язків
             </button>
-            {TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => (
-              <button key={t.id} onClick={() => setPanel({ type: 'tool', id: t.id })}>
-                {t.icon} {t.name}
-              </button>
-            ))}
             <button onClick={() => setPanel({ type: 'look' })}>
               <Type size={18} />
               <span className="grow">Теми, шрифт і розмір</span>
               <span className="menu-note">{SKINS.find((k) => k.id === activeSkin())?.name}</span>
             </button>
+            {TOOLS.filter((t) => t.view && modOn(t.id)).map((t) => (
+              <button key={t.id} onClick={() => setPanel({ type: 'tool', id: t.id })}>
+                {t.icon} {t.name}
+              </button>
+            ))}
             <button onClick={() => setPanel({ type: 'modules' })}>
               <Puzzle size={18} />
               <span className="grow">Модулі</span>

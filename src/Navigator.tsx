@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronRight, Ellipsis, FileText, Folder, FolderInput, Image, ListChecks, Pin, PinOff, Plus, PenTool, Trash2, LayoutDashboard, X } from 'lucide-react'
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, FileText, Folder, Image, ListChecks, Pin, PinOff, Plus, PenTool, Trash2, LayoutDashboard } from 'lucide-react'
 import { plural, Swipe } from './ui'
+import { SelBox, SelectionBar, usePress } from './Select'
 import { isImage } from './attach'
 import type { Entry } from './vault'
 import { isCanvas, isDrawing, stem } from './md'
@@ -58,8 +59,6 @@ export function Navigator(p: Props) {
   const [pick, setPick] = useState(false) // режим вибору, поки ще нічого не вибрано
   const selMode = pick || sel.size > 0
   const anchor = useRef<string | null>(null)
-  const longFired = useRef(false)
-  const press = useRef<{ t: number; x: number; y: number } | null>(null)
   const coarse = useRef(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)
 
   const visible = () => {
@@ -93,7 +92,7 @@ export function Navigator(p: Props) {
   const cancelSel = () => (setPick(false), p.onSelect([]))
   // Клік по рядку: з Shift — діапазон, з Ctrl/Cmd — додати чи прибрати; у режимі вибору файл просто вибирається
   const click = (e: React.MouseEvent, path: string, isDir: boolean) => {
-    if (longFired.current) return void (longFired.current = false)
+    if (longPress.fired.current) return void (longPress.fired.current = false)
     if (e.shiftKey) return (e.preventDefault(), rangeSel(path))
     if (e.ctrlKey || e.metaKey) return (e.preventDefault(), toggleSel(path))
     if (selMode && !isDir) return toggleSel(path)
@@ -101,27 +100,9 @@ export function Navigator(p: Props) {
     else p.onOpen(path)
   }
   // Довге торкання (телефон) вмикає вибір; миша — Ctrl/Shift, або кнопка «Вибрати»
+  const longPress = usePress((path) => toggleSel(path))
   const pressProps = (path: string) => ({
-    onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType === 'mouse') return
-      longFired.current = false
-      clearTimeout(press.current?.t)
-      press.current = {
-        x: e.clientX,
-        y: e.clientY,
-        t: window.setTimeout(() => {
-          longFired.current = true
-          navigator.vibrate?.(12)
-          toggleSel(path)
-        }, 480),
-      }
-    },
-    onPointerMove: (e: React.PointerEvent) => {
-      const s = press.current
-      if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 10) (clearTimeout(s.t), (press.current = null))
-    },
-    onPointerUp: () => (clearTimeout(press.current?.t), (press.current = null)),
-    onPointerCancel: () => (clearTimeout(press.current?.t), (press.current = null)),
+    ...longPress.bind(path),
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault()
       if (!coarse.current) p.onMenu(path, isDirPath(path))
@@ -139,14 +120,14 @@ export function Navigator(p: Props) {
   const isDirPath = (path: string) => dirSet.has(path)
 
   useEffect(() => {
-    if (!selMode) return
+    // Esc/Delete з уже вибраним обробляє застосунок; тут — вихід із режиму вибору, поки нічого не вибрано
+    if (!pick || sel.size) return
     const key = (e: KeyboardEvent) => {
-      if ((e.key !== 'Escape' && e.key !== 'Delete') || [...document.querySelectorAll('.sheet')].some((x) => !x.querySelector('.nav'))) return
+      if (e.key !== 'Escape') return
       const t = e.target as HTMLElement | null
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
-      if (e.key === 'Delete') return void (sel.size && (e.preventDefault(), p.onDeleteMany()))
-      e.stopImmediatePropagation() // Esc лише скасовує вибір, а не закриває панель
-      cancelSel()
+      e.stopImmediatePropagation()
+      setPick(false)
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
@@ -166,6 +147,13 @@ export function Navigator(p: Props) {
       ev.dataTransfer.setDragImage(ghost, 14, 14)
       setTimeout(() => ghost.remove(), 0)
     }
+  }
+
+  const anyOpen = [...open].some((x) => x !== LOOSE_CLOSED)
+  const toggleAll = () => {
+    const next = anyOpen ? new Set([LOOSE_CLOSED]) : new Set(dirSet)
+    localStorage.setItem(OPEN_KEY, JSON.stringify([...next]))
+    setOpen(next)
   }
 
   const toggle = (path: string) => {
@@ -258,6 +246,9 @@ export function Navigator(p: Props) {
         <button className={`icon ${selMode ? 'on' : ''}`} title={selMode ? 'Вийти з вибору' : 'Вибрати кілька (Ctrl або Shift + клік)'} aria-label="Вибрати кілька" aria-pressed={selMode} onClick={() => (selMode ? cancelSel() : setPick(true))}>
           <ListChecks size={18} />
         </button>
+        <button className="icon" title={anyOpen ? 'Згорнути все' : 'Розгорнути все'} aria-label={anyOpen ? 'Згорнути все' : 'Розгорнути все'} onClick={toggleAll}>
+          {anyOpen ? <ChevronsDownUp size={18} /> : <ChevronsUpDown size={18} />}
+        </button>
         <button className="icon" title="Новий пласт" onClick={p.onNewLayer}>
           <Plus size={18} />
         </button>
@@ -312,31 +303,8 @@ export function Navigator(p: Props) {
         {!p.tree.length && <div className="nempty">Ще немає нотаток</div>}
       </div>
       {selMode && (
-        <div className="nsel-bar" role="toolbar" aria-label="Дії з вибраним">
-          <div className="nsel-top">
-            <b className="nsel-count">{sel.size ? `Вибрано ${sel.size}` : 'Торкніться, щоб вибрати'}</b>
-            <button className="icon" aria-label="Скасувати вибір" title="Скасувати (Esc)" onClick={cancelSel}>
-              <X size={17} />
-            </button>
-          </div>
-          <div className="nsel-acts">
-            <button disabled={!sel.size} onClick={p.onPickMove}>
-              <FolderInput size={16} /> Перемістити
-            </button>
-            <button className="danger" disabled={!sel.size} onClick={p.onDeleteMany}>
-              <Trash2 size={16} /> У кошик
-            </button>
-          </div>
-        </div>
+        <SelectionBar count={sel.size} onMove={p.onPickMove} onDelete={p.onDeleteMany} onCancel={cancelSel} />
       )}
     </div>
-  )
-}
-
-function SelBox({ on, name, onClick }: { on: boolean; name: string; onClick(): void }) {
-  return (
-    <button className={`nsel ${on ? 'on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Вибрати «${name}»`} onClick={onClick}>
-      {on && <Check size={13} strokeWidth={3} />}
-    </button>
   )
 }
