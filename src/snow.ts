@@ -38,7 +38,7 @@ function draw(now: number) {
   // колір залежить від світлої чи темної теми — перечитуємо раз на секунду
   if (--colorAge <= 0) {
     color = getComputedStyle(document.documentElement).getPropertyValue('--snow').trim() || '#fff'
-    writing = !!document.querySelector('.main .doc-head, .main .canvas')
+    writing = !!document.querySelector('.main .doc-head, .main .canvas, .main .gallery')
     colorAge = 30
   }
   const g = canvas.getContext('2d')!

@@ -82,6 +82,7 @@ import { pushEnabled, reminderKey, uploadReminders } from './cloud'
 import type { LiveRoom } from './live'
 import { TOOLS, toolById, type ToolCtx } from './tools/registry'
 import { Look } from './LookSheet'
+import { ImageGallery } from './Gallery'
 import { takeShare } from './shareIn'
 import { addToInbox, INBOX } from './inbox'
 import { FONTS, getFont, resetSkin, winterSeason } from './look'
@@ -1702,11 +1703,8 @@ ${showPinned ? 'Згорнути' : 'Показати'} пласти й папк
                 </footer>
               )}
             </div>
-          ) : fileView && isImage(current) ? (
-            <div className="file-view">
-              <img src={fileView} alt={baseName(current)} />
-              <p className="faint small">{baseName(current)}</p>
-            </div>
+          ) : isImage(current) ? (
+            <ImageGallery vault={vault} files={files} current={current} onOpen={(p) => void openFile(p)} />
           ) : fileView && isAudio(current) ? (
             <div className="file-view">
               <audio src={fileView} controls />
