@@ -467,6 +467,26 @@ export function NoteEditor({ initial, onChange, onOpenLink, onCaretLink, onUploa
     )
     // згортання заголовків, цитат і зображень
     crepe.editor.use($prose(() => foldPlugin((n) => n || 'Зображення')))
+    const room = () => Math.round(Math.min(window.visualViewport?.height ?? innerHeight, document.querySelector('.doc')?.clientHeight ?? innerHeight) * 0.38)
+    // Пишеш у кінці — рядок із курсором тримається вище за нижню третину екрана, а не тулиться до нижнього краю
+    // (де його затуляє нижня панель чи клавіатура); разом із запасом під текстом (.doc) можна гортати до самого верху
+    crepe.editor.use(
+      $prose(
+        () =>
+          new Plugin({
+            key: new PluginKey('bedrock-scroll-room'),
+            props: {
+              // поріг і відступ однакові: щойно рядок зайшов у нижні 38 % — підсуваємо так, щоб він став на їхню межу
+              get scrollThreshold() {
+                return { top: 0, bottom: room(), left: 0, right: 0 }
+              },
+              get scrollMargin() {
+                return { top: 90, bottom: room(), left: 0, right: 0 }
+              },
+            },
+          }),
+      ),
+    )
     crepe.editor.use(
       $prose(
         () =>

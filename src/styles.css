@@ -536,7 +536,8 @@ code {
   overscroll-behavior: contain;
   scroll-behavior: smooth;
   padding-top: 64px;
-  padding-bottom: calc(var(--dock-h) + 60px + var(--safe-b));
+  /* запас знизу: останній рядок можна підняти майже догори — не треба весь час гортати, коли пишеш у кінці */
+  padding-bottom: calc(var(--dock-h) + 60px + var(--safe-b) + 62vh);
 }
 .doc-head {
   width: min(720px, 100% - 44px);
@@ -2284,7 +2285,7 @@ code {
   color: var(--muted) !important;
 }
 .app.typing .doc {
-  padding-bottom: 70px;
+  padding-bottom: calc(70px + 55vh);
 }
 
 /* ---------- Кошик, історія, нагадування ---------- */
